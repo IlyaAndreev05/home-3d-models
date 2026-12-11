@@ -37,7 +37,7 @@ flatpak run --filesystem=/home/ilya/projects/github/IlyaAndreev05/home-3d-models
 
 ## Модель 2: крышка отверстия в стене 165×120 с фактурой штукатурки
 
-`models/wall_cover_lid.py` → `stl/wall_cover_lid.stl`, `img/plaster_heightmap.png`
+`models/wall_cover_lid.py` → `stl/wall_cover_lid.stl` (плоская), `stl/wall_cover_lid_flange.stl` (с изогнутым выступом), `img/plaster_heightmap.png`
 
 Лицевая пластина 120 (ширина) × 165 (высота) мм, толщина всего 1.6 мм — тонкая кайма заподлицо: лицевая поверхность с фактурой выступает над стеной максимум на ~2.6 мм (1.6 мм пластина + 1.0 мм фактура).
 
@@ -47,17 +47,19 @@ flatpak run --filesystem=/home/ilya/projects/github/IlyaAndreev05/home-3d-models
 - Лицевая сторона: фаска 1.2 мм под 45° по правому, верхнему и нижнему краям (у левого края фаску заменяет клин), фактура у краёв сходит на нет.
 - Фактура декоративной штукатурки — настоящие бесшовные displacement-карты с Poly Haven (лицензия CC0): основная «Grey Plaster 03» (мягкие бугорки ~15–20 мм) + «White Stucco 02» (мелкое зерно, 20% в бленде). Тайл 180 мм, кроп 120×165 мм по центру. Карта высот: grayscale → гауссово сглаживание → нормализация по перцентилям 1–99 → бленд 80/20 → нормализация, глубина фактуры 1.0 мм. Исходные карты лежат в `img/grey_plaster_03_disp_2k.jpg` и `img/white_stucco_02_disp_2k.jpg` (источники: https://polyhaven.com/a/grey_plaster_03 и https://polyhaven.com/a/white_stucco_02).
 
-Параметры — в начале `models/wall_cover_lid.py`, блок «Параметры (мм)» (`LID_H`, `LID_W`, `CORNER_R`, `PLATE_T`, `TONGUE_INSET`, `TONGUE_DEPTH`, `TONGUE_W`, `TONGUE_CORNER_R`, `TEXTURE_DEPTH`, `TEXTURE_TILE_MM`, `EDGE_FADE`, `CHAMFER`, `LEFT_WEDGE_W`, `GRID_STEP` и др.).
+**Вариант 2 — с изогнутым выступом (`stl/wall_cover_lid_flange.stl`):** та же база и язычок, но по правому, верхнему и нижнему краям полоса ~12 мм изгибается вперёд (наружу от стены) на 6 мм — место крепления саморезами в стену вокруг дырки: плоская площадка 4 мм у края на высоте +6 мм над пластиной, плавный smoothstep-изгиб на 7 мм, дальше пластина плоская. У левых концов верхнего/нижнего выступа подъём сходит на нет за 14 мм от левого края. Фактура — только на плоской центральной части (ноль у краёв <13 мм, полная от ~17 мм). Фаски в этом варианте нет (выступ её перекрывает). Параметры: `RIM_W=12`, `RIM_RISE=6`, `RIM_LAND=4`, `RIM_BEND=7` в начале скрипта. Итоговый bbox ~120 × 165 × 13.6 мм.
 
-Генерация (системный python3, нужны numpy, PIL, trimesh, manifold3d):
+Параметры — в начале `models/wall_cover_lid.py`, блок «Параметры (мм)» (`LID_H`, `LID_W`, `CORNER_R`, `PLATE_T`, `TONGUE_INSET`, `TONGUE_DEPTH`, `TONGUE_W`, `TONGUE_CORNER_R`, `TEXTURE_DEPTH`, `TEXTURE_TILE_MM`, `EDGE_FADE`, `CHAMFER`, `LEFT_WEDGE_W`, `GRID_STEP`, `RIM_W`, `RIM_RISE`, `RIM_LAND`, `RIM_BEND` и др.).
+
+Генерация (системный python3, нужны numpy, PIL, trimesh, manifold3d, scipy):
 
 ```bash
 python3 models/wall_cover_lid.py
 ```
 
-Выход: `stl/wall_cover_lid.stl`, `img/plaster_heightmap.png` (карта высот, по которой строится фактура).
+Выход: `stl/wall_cover_lid.stl` (плоская, bbox ~120 × 165 × 8.6 мм), `stl/wall_cover_lid_flange.stl` (с выступом, bbox ~120 × 165 × 13.6 мм), `img/plaster_heightmap.png` (карта высот, по которой строится фактура).
 
-**Ориентация печати:** язычком вниз на стол, фактурой вверх, без поддержек. Итоговый bbox ~120 × 165 × 8.6 мм (6 мм язычок + 1.6 мм пластина + 1.0 мм фактура).
+**Ориентация печати:** язычком вниз на стол, фактурой вверх, без поддержек.
 
 ## Файлы
 
@@ -67,7 +69,8 @@ python3 models/wall_cover_lid.py
 | `stl/table_leg_pad.stl` | Модель 1, одна деталь |
 | `stl/table_leg_pad_x2.stl` | Модель 1, две детали |
 | `models/wall_cover_lid.py` | Скрипт модели 2 (python3 + numpy/PIL/trimesh/manifold3d) |
-| `stl/wall_cover_lid.stl` | Модель 2, крышка 165×120 |
+| `stl/wall_cover_lid.stl` | Модель 2, крышка 165×120 (плоская) |
+| `stl/wall_cover_lid_flange.stl` | Модель 2, крышка 165×120 с изогнутым выступом |
 | `img/plaster_heightmap.png` | Использованная карта высот фактуры |
 | `img/grey_plaster_03_disp_2k.jpg` | Исходная displacement-карта Poly Haven (CC0) |
 | `img/white_stucco_02_disp_2k.jpg` | Исходная displacement-карта Poly Haven (CC0) |

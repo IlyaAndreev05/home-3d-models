@@ -45,13 +45,23 @@ rounded-rect контуру (дуги с шагом ARC_STEP_DEG=1.5°, погр
 глубина TEXTURE_DEPTH=1.0 мм. Амплитуда гасится у периметра и на фаске.
 Использованная карта высот сохраняется в img/plaster_heightmap.png.
 
-Ориентация экспорта (печать): задняя сторона (язычок) вниз на стол
-(z=0), фактура сверху. Итоговый bbox ~120 x 165 x 8.6 мм
-(6 язычок + 1.6 пластина + 1.0 фактура).
+Вариант FLANGE (второй файл, stl/wall_cover_lid_flange.stl): та же база и
+язычок, но по правому/верхнему/нижнему краям полоса ~12 мм изгибается
+вперёд на RIM_RISE=6 мм: плоская площадка RIM_LAND=4 мм у края на высоте
++6 мм, плавный smoothstep-изгиб на RIM_BEND=7 мм, дальше пластина плоская.
+У левых концов верхнего/нижнего выступа подъём сходит на нет за 14 мм от
+левого края. Фактура — только на плоской центральной части (ноль при
+расстоянии до трёх краёв <13 мм, полная от ~17 мм). Фаски в этом варианте
+нет (выступ её перекрывает). Bbox ~120 x 165 x 13.6 мм.
 
-Запуск (системный python3, нужны numpy, PIL, trimesh, manifold3d):
+Ориентация экспорта (печать): задняя сторона (язычок) вниз на стол
+(z=0), фактура сверху. Плоский вариант: bbox ~120 x 165 x 8.6 мм
+(6 язычок + 1.6 пластина + 1.0 фактура); вариант flange: ~120 x 165 x 13.6 мм.
+
+Запуск (системный python3, нужны numpy, PIL, trimesh, manifold3d, scipy):
     python3 models/wall_cover_lid.py
-Выход: stl/wall_cover_lid.stl, img/plaster_heightmap.png
+Выход: stl/wall_cover_lid.stl, stl/wall_cover_lid_flange.stl,
+img/plaster_heightmap.png
 """
 
 import os
@@ -60,6 +70,7 @@ import numpy as np
 import trimesh
 from PIL import Image, ImageFilter
 from manifold3d import Manifold, Mesh
+from scipy.spatial import Delaunay
 
 # ---------------------------------------------------------------------------
 # Параметры (мм) — крутить здесь
@@ -76,6 +87,14 @@ TONGUE_CORNER_R_IN = TONGUE_CORNER_R - TONGUE_W   # внутренний кон�
 TEXTURE_DEPTH = 1.0  # глубина фактуры штукатурки
 TEXTURE_TILE_MM = 180.0  # размер тайла текстуры в мм (масштаб бугорков)
 EDGE_FADE = 4.0      # полоса гашения фактуры у периметра (поверх фаски)
+
+# Вариант FLANGE (изогнутый выступ по правому/верхнему/нижнему краям):
+RIM_W = 12.0         # номинальная ширина полосы выступа от края (площадка+изгиб+запас)
+RIM_RISE = 6.0       # подъём выступа над лицевой плоскостью пластины
+RIM_LAND = 4.0       # ширина плоской площадки у края на высоте RIM_RISE
+RIM_BEND = 7.0       # ширина зоны плавного изгиба (smoothstep)
+RIM_END_FADE_X = 14.0  # подъём сходит на нет у левых концов за 14 мм от левого края
+RIM_INSET = 0.3      # внешняя граница плиты выступа внутри контура пластины
 CHAMFER = 1.2        # фаска лицевой стороны (правый/верх/низ), 45°
 LEFT_WEDGE_W = 12.0  # ширина клиновидного схода у левого края
 WEDGE_TIP_T = 0.8    # толщина пластины на самом левом крае (клин на нет)
@@ -261,8 +280,8 @@ def prism_manifold(poly2d, u, v, w, w0, w1):
 EX, EY, EZ = (np.array([1.0, 0, 0]), np.array([0, 1.0, 0]), np.array([0, 0, 1.0]))
 
 
-def build_body():
-    """Тело крышки CSG: пластина - клин - фаски + язычок-рамка."""
+def build_body(with_chamfer=True):
+    """Тело крышки CSG: пластина - клин - фаски (если with_chamfer) + язычок-рамка."""
     # Пластина: призма по контуру 120x165, правые углы R5.
     plate_poly = rounded_rect_right_corners(0.0, LID_W, 0.0, LID_H, CORNER_R)
     body = prism_manifold(plate_poly, EX, EY, EZ, Z_BACK, Z_FRONT)
@@ -274,17 +293,19 @@ def build_body():
     wedge_cut = prism_manifold(wedge_poly, EX, EZ, EY, -1.0, LID_H + 1.0)
     body = body - wedge_cut
 
-    # Фаски 1.2 мм/45° по передним правому, верхнему, нижнему рёбрам.
-    z_top_cut = Z_FRONT + 2.0
-    top_poly = [(LID_H - CHAMFER, Z_FRONT), (LID_H, Z_FRONT - CHAMFER),
-                (LID_H, z_top_cut), (LID_H - CHAMFER, z_top_cut)]
-    body = body - prism_manifold(top_poly, EY, EZ, EX, -1.0, LID_W + 1.0)
-    bot_poly = [(0.0, Z_FRONT - CHAMFER), (CHAMFER, Z_FRONT),
-                (CHAMFER, z_top_cut), (0.0, z_top_cut)]
-    body = body - prism_manifold(bot_poly, EY, EZ, EX, -1.0, LID_W + 1.0)
-    right_poly = [(LID_W - CHAMFER, Z_FRONT), (LID_W, Z_FRONT - CHAMFER),
-                  (LID_W, z_top_cut), (LID_W - CHAMFER, z_top_cut)]
-    body = body - prism_manifold(right_poly, EX, EZ, EY, -1.0, LID_H + 1.0)
+    if with_chamfer:
+        # Фаски 1.2 мм/45° по передним правому, верхнему, нижнему рёбрам.
+        # В варианте flange фаски нет — выступ перекрывает передние рёбра.
+        z_top_cut = Z_FRONT + 2.0
+        top_poly = [(LID_H - CHAMFER, Z_FRONT), (LID_H, Z_FRONT - CHAMFER),
+                    (LID_H, z_top_cut), (LID_H - CHAMFER, z_top_cut)]
+        body = body - prism_manifold(top_poly, EY, EZ, EX, -1.0, LID_W + 1.0)
+        bot_poly = [(0.0, Z_FRONT - CHAMFER), (CHAMFER, Z_FRONT),
+                    (CHAMFER, z_top_cut), (0.0, z_top_cut)]
+        body = body - prism_manifold(bot_poly, EY, EZ, EX, -1.0, LID_W + 1.0)
+        right_poly = [(LID_W - CHAMFER, Z_FRONT), (LID_W, Z_FRONT - CHAMFER),
+                      (LID_W, z_top_cut), (LID_W - CHAMFER, z_top_cut)]
+        body = body - prism_manifold(right_poly, EX, EZ, EY, -1.0, LID_H + 1.0)
 
     # Язычок: внешняя призма (отступ 5, углы R5) минус внутренняя (R2).
     x_out = LID_W - TONGUE_INSET                    # 115
@@ -304,7 +325,7 @@ def build_body():
 # ---------------------------------------------------------------------------
 # Плита фактуры (heightfield-solid, низ внутри пластины)
 # ---------------------------------------------------------------------------
-def build_texture_slab(tex01):
+def build_texture_slab(tex01, flange=False):
     """Плита с высотами фактуры; возвращает (Manifold, max_height_above_plate)."""
     nx = int(round(LID_W / GRID_STEP)) + 1
     ny = int(round(LID_H / GRID_STEP)) + 1
@@ -315,9 +336,15 @@ def build_texture_slab(tex01):
     d = contour_distance(xs, ys)
     inside = d >= 0.0
     d_ch = chamfer_distance(xs, ys)
-    chamfer_drop = np.clip(CHAMFER - d_ch, 0.0, CHAMFER)
-    base = np.minimum(Z_FRONT - chamfer_drop, wedge_profile_z(X))
-    fade = smoothstep((d - CHAMFER) / EDGE_FADE)
+    if flange:
+        # Вариант с выступом: фаски на теле нет; фактура только на плоской
+        # центральной части — ноль при d_ch<13 мм, полная от ~17 мм.
+        base = np.minimum(Z_FRONT, wedge_profile_z(X))
+        fade = smoothstep((d - CHAMFER) / EDGE_FADE) * smoothstep((d_ch - 13.0) / 4.0)
+    else:
+        chamfer_drop = np.clip(CHAMFER - d_ch, 0.0, CHAMFER)
+        base = np.minimum(Z_FRONT - chamfer_drop, wedge_profile_z(X))
+        fade = smoothstep((d - CHAMFER) / EDGE_FADE)
     # Верх плиты: над пластиной только где фактура; у краёв на 0.1 ниже
     # лицевой плоскости пластины (без копланарных граней при union).
     z_top = base - 0.1 * (1.0 - fade) + tex01 * TEXTURE_DEPTH * fade
@@ -370,16 +397,118 @@ def build_texture_slab(tex01):
                          tri_verts=tm.faces.astype(np.uint32)))
     return slab, max_above
 
+# ---------------------------------------------------------------------------
+# Плита изогнутого выступа (вариант flange)
+# ---------------------------------------------------------------------------
+def _sdf_points(P, three_edges=False):
+    """SDF контура для произвольных точек P (N,2). three_edges=True — без левого края."""
+    x, y = P[:, 0], P[:, 1]
+    if three_edges:
+        d = np.minimum(np.minimum(LID_W - x, y), LID_H - y)
+    else:
+        d = np.minimum(np.minimum(x, LID_W - x), np.minimum(y, LID_H - y))
+    for cy in (CORNER_R, LID_H - CORNER_R):
+        in_corner = (x >= LID_W - CORNER_R) & ((y <= CORNER_R) if cy == CORNER_R
+                                               else (y >= LID_H - CORNER_R))
+        d_arc = CORNER_R - np.hypot(x - (LID_W - CORNER_R), y - cy)
+        d = np.where(in_corner, d_arc, d)
+    return d
 
-def build_solid(root):
-    """Тело + плита фактуры через union. Возвращает (trimesh, tex01, info)."""
+
+def rim_rise(d3, X):
+    """
+    Подъём выступа над лицевой плоскостью: площадка RIM_LAND на RIM_RISE,
+    smoothstep-изгиб на RIM_BEND, у левых концов сходит на нет за
+    RIM_END_FADE_X мм от левого края. d3 — расстояние до трёх краёв.
+    """
+    rise = RIM_RISE * (1.0 - smoothstep((d3 - RIM_LAND) / RIM_BEND))
+    return rise * smoothstep(X / RIM_END_FADE_X)
+
+
+def build_rim_slab():
+    """
+    Плита выступа: верх — функция подъёма, низ утоплен в пластину на 0.5 мм.
+    Внешняя граница — точный контур пластины, уменьшенный на RIM_INSET
+    (дуги 1.5°), триангуляция Делоне по сетке + граничным точкам.
+    """
+    inset = RIM_INSET
+    bpoly = rounded_rect_right_corners(inset, LID_W - inset, inset,
+                                       LID_H - inset, CORNER_R - inset)
+    bpts = []
+    nb = len(bpoly)
+    for k in range(nb):
+        p = np.array(bpoly[k], dtype=np.float64)
+        q = np.array(bpoly[(k + 1) % nb], dtype=np.float64)
+        seg = float(np.hypot(*(q - p)))
+        m = max(1, int(np.ceil(seg / 1.0)))
+        for i in range(m):
+            bpts.append(p + (q - p) * (i / m))
+    bpts = np.array(bpts)
+
+    nx = int(round(LID_W / GRID_STEP)) + 1
+    ny = int(round(LID_H / GRID_STEP)) + 1
+    xs = np.linspace(0.0, LID_W, nx)
+    ys = np.linspace(0.0, LID_H, ny)
+    X, Y = np.meshgrid(xs, ys)
+    dgrid = contour_distance(xs, ys)
+    gpts = np.column_stack([X[dgrid >= inset], Y[dgrid >= inset]])
+
+    pts = np.vstack([gpts, bpts])
+    _, idx = np.unique(np.round(pts, 4), axis=0, return_index=True)
+    pts = pts[np.sort(idx)]
+
+    simp = Delaunay(pts).simplices.copy()
+    p0, p1, p2 = pts[simp[:, 0]], pts[simp[:, 1]], pts[simp[:, 2]]
+    area2 = ((p1[:, 0] - p0[:, 0]) * (p2[:, 1] - p0[:, 1])
+             - (p1[:, 1] - p0[:, 1]) * (p2[:, 0] - p0[:, 0]))
+    flip = area2 < 0
+    simp[flip] = simp[flip][:, [0, 2, 1]]
+    cent = pts[simp].mean(axis=1)
+    keep = (_sdf_points(cent) >= inset - 0.05) & (np.abs(area2) > 1e-9)
+    simp = simp[keep]
+
+    d3 = _sdf_points(pts, three_edges=True)
+    base = np.minimum(Z_FRONT, wedge_profile_z(pts[:, 0]))
+    rise = rim_rise(d3, pts[:, 0])
+    z_top = base + rise - 0.1 * (1.0 - rise / RIM_RISE)
+    z_bot = np.maximum(base - 0.5, Z_BACK + 0.15)
+
+    npts = len(pts)
+    verts = np.vstack([np.column_stack([pts, z_top]),
+                       np.column_stack([pts, z_bot])])
+    faces = [tuple(t) for t in simp]
+    faces += [(a + npts, c + npts, b + npts) for a, b, c in simp]
+    edge_count, edge_dir = {}, {}
+    for a, b, c in simp:
+        for p, q in ((a, b), (b, c), (c, a)):
+            key = (min(p, q), max(p, q))
+            edge_count[key] = edge_count.get(key, 0) + 1
+            edge_dir[key] = (p, q)
+    for key, cnt in edge_count.items():
+        if cnt != 1:
+            continue
+        p, q = edge_dir[key]
+        faces.append((p, p + npts, q + npts))
+        faces.append((p, q + npts, q))
+
+    tm = trimesh.Trimesh(vertices=verts, faces=np.array(faces), process=False)
+    if tm.volume < 0:
+        tm.invert()
+    return Manifold(Mesh(vert_properties=tm.vertices.astype(np.float32),
+                         tri_verts=tm.faces.astype(np.uint32)))
+
+
+def build_solid(root, flange=False):
+    """Тело + плита фактуры (+ плита выступа) через union. Возвращает (trimesh, tex01, info)."""
     nx = int(round(LID_W / GRID_STEP)) + 1
     ny = int(round(LID_H / GRID_STEP)) + 1
     tex01, info = build_heightmap(root, nx, ny)
-    body = build_body()
-    slab, max_above = build_texture_slab(tex01)
+    body = build_body(with_chamfer=not flange)
+    slab, max_above = build_texture_slab(tex01, flange=flange)
     info["max_texture_above_plate"] = max_above
     result = body + slab
+    if flange:
+        result = result + build_rim_slab()
     mesh = result.to_mesh()
     tm = trimesh.Trimesh(vertices=np.asarray(mesh.vert_properties)[:, :3],
                          faces=np.asarray(mesh.tri_verts), process=False)
@@ -393,29 +522,33 @@ def main():
     os.makedirs(stl_dir, exist_ok=True)
     os.makedirs(img_dir, exist_ok=True)
 
-    mesh, tex01, info = build_solid(root)
-
-    stl_path = os.path.join(stl_dir, "wall_cover_lid.stl")
-    mesh.export(stl_path, file_type="stl")
+    tex01 = None
+    info = None
+    for flange, fname in ((False, "wall_cover_lid.stl"),
+                          (True, "wall_cover_lid_flange.stl")):
+        mesh, tex01, info = build_solid(root, flange=flange)
+        stl_path = os.path.join(stl_dir, fname)
+        mesh.export(stl_path, file_type="stl")
+        check = trimesh.load(stl_path, process=True)
+        ext = check.extents
+        label = "flange (изогнутый выступ)" if flange else "плоская"
+        print(f"[{label}] STL: bbox {ext[0]:.2f} x {ext[1]:.2f} x {ext[2]:.2f} мм, "
+              f"watertight={check.is_watertight}, объём={check.volume:.1f} мм^3, "
+              f"треугольников={len(check.faces)}, "
+              f"размер файла={os.path.getsize(stl_path)} байт")
+        print(f"wrote {stl_path}")
 
     # Использованная карта высот (строка 0 PNG = верхний край крышки).
     hm_path = os.path.join(img_dir, "plaster_heightmap.png")
     hm_img = Image.fromarray((tex01[::-1, :] * 255.0).round().astype(np.uint8), mode="L")
     hm_img.save(hm_path)
 
-    check = trimesh.load(stl_path, process=True)
-    ext = check.extents
     print(f"текстура: Poly Haven CC0, тайл {info['tile_mm']:.0f} мм "
           f"(бугорки ~15-20 мм), бленд main={info['blend_main']}")
     print(f"  main: {info['main']}")
     print(f"  grain: {info['grain']}")
     print(f"фактура: глубина {TEXTURE_DEPTH} мм, макс. высота над пластиной "
           f"{info['max_texture_above_plate']:.3f} мм")
-    print(f"STL: bbox {ext[0]:.2f} x {ext[1]:.2f} x {ext[2]:.2f} мм, "
-          f"watertight={check.is_watertight}, объём={check.volume:.1f} мм^3, "
-          f"треугольников={len(check.faces)}, "
-          f"размер файла={os.path.getsize(stl_path)} байт")
-    print(f"wrote {stl_path}")
     print(f"wrote {hm_path}")
     print("печать: задней стороной (язычок) вниз на стол, фактура сверху")
 
