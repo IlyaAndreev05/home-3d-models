@@ -497,7 +497,7 @@ def _bend_profile_sz():
 def _flange_outer_z(px, py):
     """Высота лицевой поверхности без фактуры (верхняя огибающая профиля равномерного листа):
     кайма +2.5, изгиб R3.5, скос 45°, сопряжение R0.5, пластина z=0. В зоне среза
-    внутреннего угла каймы R3 плита следует тыльной поверхности (низ плиты = тыл)."""
+    внутреннего угла каймы R3 (только полоса каймы) плита идёт по полке среза z=0."""
     th = np.radians(45.0)
     t = FLANGE_PLATE_T
     a, r1, r2 = RIM_W, BEND_R, BEND2_R
@@ -521,20 +521,6 @@ def _flange_outer_z(px, py):
         z = np.where(s >= sp, 0.0, z)  # основная пластина z=0
         return z
 
-    def back_of(s):
-        """Тыльная поверхность листа (для плиты в зоне среза внутреннего угла)."""
-        s = np.asarray(s, dtype=np.float64)
-        z = np.zeros(s.shape)  # низ каймы z=0
-        rb1 = r1 - t
-        b1 = (s > a) & (s < a + rb1 * np.sin(th))
-        z = np.where(b1, (RIM_T - r1) + np.sqrt(np.maximum(rb1 ** 2 - (s - a) ** 2, 0.0)), z)
-        bs = (s >= a + rb1 * np.sin(th)) & (s < sp - (r2 + t) * np.sin(th))
-        z = np.where(bs, (c2s - t / np.sin(th)) - s, z)
-        b2 = (s >= sp - (r2 + t) * np.sin(th)) & (s < sp)
-        z = np.where(b2, r2 - np.sqrt(np.maximum((r2 + t) ** 2 - (s - sp) ** 2, 0.0)), z)
-        z = np.where(s >= sp, -t, z)
-        return z
-
     fw = LID_W - CLEARANCE
     fy0, fy1 = CLEARANCE, LID_H - CLEARANCE
     # Полосы каймы идут на всю длину до левого торца x=0 — профиль плиты без переходов.
@@ -543,17 +529,16 @@ def _flange_outer_z(px, py):
     z_bot = face_of(py - fy0)
     outer = np.maximum(z_right, np.maximum(z_top, z_bot))
     # Зона среза внутреннего угла каймы R3 (квадрат у угла минус диск): тело там срезано
-    # miter-дугой на всю высоту — плита идёт по тылу (низ плиты outer-0.8 = тыльная поверхность).
+    # только по полосе каймы (z 0..2.5), полка среза на z=0 — плита идёт по полке
+    # (низ плиты outer-0.8 = 0), целиком ниже верха каймы; над скосом плита как раньше.
     R3 = INNER_CORNER_R
     cox, coy_t, coy_b = fw - RIM_W, fy1 - RIM_W, fy0 + RIM_W
     in_tr = ((px >= cox - R3) & (px <= cox) & (py >= coy_t - R3) & (py <= coy_t)
              & (np.hypot(px - (cox - R3), py - (coy_t - R3)) > R3))
     in_br = ((px >= cox - R3) & (px <= cox) & (py >= coy_b) & (py <= coy_b + R3)
              & (np.hypot(px - (cox - R3), py - (coy_b + R3)) > R3))
-    back_tr = np.maximum(back_of(fw - px), back_of(fy1 - py)) + 0.8
-    back_br = np.maximum(back_of(fw - px), back_of(py - fy0)) + 0.8
-    outer = np.where(in_tr, back_tr, outer)
-    outer = np.where(in_br, back_br, outer)
+    outer = np.where(in_tr, 0.8, outer)
+    outer = np.where(in_br, 0.8, outer)
     return outer
 
 
@@ -624,12 +609,13 @@ def build_flange_body():
     contour_poly = rounded_rect_right_corners(0.0, fw, fy0, fy1, CORNER_R)
     clip = prism_manifold(contour_poly, EX, EY, EZ, -FLANGE_PLATE_T - 1.0, RIM_T + 2.0)
     body = body ^ clip
-    # Срез острого внутреннего угла каймы R3: квадрат у угла минус диск R3 (центр на диагонали).
-    # Miter-дуги выше срезают полосы по отдельности; здесь срезается общий остриё в зоне перекрытия.
+    # Срез острого внутреннего угла каймы R3 — ТОЛЬКО по полосе каймы (z 0..RIM_T):
+    # квадрат у угла минус диск R3 (центр на диагонали). Ниже z=0 (скос/тыл) тело не режется:
+    # лицевая поверхность скоса в углу целая, полости под скосом срез не открывает.
     cut_tr = [(cox, coy_t - R3), (cox, coy_t), (cox - R3, coy_t)] + _arc_pts(Of_t, 90.0, 0.0)
-    body = body - miter_cutter(cut_tr)
+    body = body - prism_manifold(cut_tr, EX, EY, EZ, 0.0, RIM_T)
     cut_br = [(cox - R3, coy_b), (cox, coy_b), (cox, coy_b + R3)] + _arc_pts(Of_b, 0.0, -90.0)
-    body = body - miter_cutter(cut_br)
+    body = body - prism_manifold(cut_br, EX, EY, EZ, 0.0, RIM_T)
     return body
 
 
