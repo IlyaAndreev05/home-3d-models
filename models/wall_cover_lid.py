@@ -50,21 +50,23 @@ rounded-rect контуру (дуги с шагом ARC_STEP_DEG=1.5°, погр
 контур с зазором CLEARANCE=0.5 мм справа/сверху/снизу от номинальных 120x165
 (119.5x164, правые углы R5, слева прямой край без клина). Профиль от края
 (стена z=0): кайма шириной RIM_W=5 мм и толщиной RIM_T=2.5 мм лежит на стене
-(низ z=0, верх z=+2.5); далее скос 45° (прогон SLOPE_RUN=2.5 мм) вниз к
-(d=RIB_D=7.5, z=0); вертикальное ребро жёсткости при d=7.5 от z=0 до z=-5;
-основная пластина с фактурой на уровне z=-5 (на 5 мм ниже стены, в дырке),
-тыл z=-6.6. Тыльная сторона: низ каймы z=0, тыльный скос к тылу ребра
-(d=9.1, z=-1.6), тыл ребра и пластины. Под каймой и скосом — пустота.
-У левых концов верхнего/нижнего отгиба профиль обрывается вертикальной
-торцевой стенкой на x=FLANGE_END_X=14 мм (без fade). Фактура — по всей
-лицевой поверхности (кайма, скос, пластина; гашение только у кромки 1.5 мм).
-Язычка нет. Реализация: CSG на manifold3d — центральная пластина-призма
-(z -6.6..-5, отступлена до тыла ребра) + профильные полосы по трём краям +
-рамка каймы, всё обрезанное пересечением с призмой контура с зазором; плита
-фактуры шагом 0.3 мм утоплена в лист на 0.8 мм. Bbox 119.5x164x~10.6.
+(низ z=0, верх z=+2.5); далее скруглённый скос 45° (перепад SLOPE_DROP=1.5 мм
+на прогоне SLOPE_RUN=1.5 мм, дуги FILLET_R=1.0 мм на сопряжениях) к
+(d=RIB_D=6.5, z=+1.0); вертикальное ребро при d=6.5 высотой RIB_H=1.0 мм
+(дуга R0.5 к пластине); основная пластина толщиной FLANGE_PLATE_T=2.5 мм с
+верхом z=0 — строго на уровне низа каймы (стена), тыл z=-2.5. Тыльная сторона:
+низ каймы z=0, тыльный скос к тылу ребра (d=8.1), тыл ребра и пластины.
+Под каймой и скосом — пустота. У левых концов верхнего/нижнего отгиба профиль
+обрывается вертикальной торцевой стенкой на x=FLANGE_END_X=14 мм (без fade).
+Фактура — по всей лицевой поверхности (кайма, скос, ребро, пластина; гашение
+только у кромки 1.5 мм). Язычка нет. Реализация: CSG на manifold3d —
+центральная пластина-призма (z -2.5..0, отступлена до тыла ребра) + профильные
+полосы по трём краям + рамка каймы, всё обрезанное пересечением с призмой
+контура с зазором; плита фактуры шагом 0.3 мм утоплена в лист на 0.8 мм.
+Bbox 119.5x164x~6.5.
 
 Ориентация экспорта (печать): задняя сторона вниз на стол (z=0),
-фактура сверху. Плоский вариант: bbox ~120 x 165 x 8.1 мм; flange: ~119.5 x 164 x 10.6 мм.
+фактура сверху. Плоский вариант: bbox ~120 x 165 x 8.1 мм; flange: ~119.5 x 164 x 6.5 мм.
 
 Запуск (системный python3, нужны numpy, PIL, trimesh, manifold3d, scipy):
     python3 models/wall_cover_lid.py
@@ -102,13 +104,16 @@ EDGE_FADE = 4.0      # полоса гашения фактуры у перим�
 FLANGE_EDGE_FADE = 1.5  # гашение фактуры flange только у самой кромки
 TEX_LIFT = 0.03  # подъём фактуры плоского варианта над плоскостью пластины (анти-копланарность при union)
 
-# Вариант FLANGE (кайма на стене, скос, ребро жёсткости, пластина утоплена; без язычка):
+# Вариант FLANGE (кайма на стене, скруглённый скос, ребро, пластина вровень с низом каймы; без язычка):
 CLEARANCE = 0.5      # зазор по контуру: flange минус 0.5 справа/сверху/снизу; язычок плоского — внешний контур минус 0.5
 RIM_W = 5.0          # ширина каймы у края (d=0..5): низ z=0 на стене, верх z=+RIM_T
 RIM_T = 2.5          # толщина каймы
-SLOPE_RUN = 2.5      # прогон скоса от каймы (d=5,z=+2.5) к ребру (d=7.5,z=0): угол 45°
-RIB_D = 7.5         # положение вертикального ребра жёсткости от края (лицевая грань)
-PLATE_DROP = 5.0     # основная пластина на 5 мм ниже стены: лицевая z=-5, тыл z=-6.6
+FLANGE_PLATE_T = 2.5 # толщина основной пластины: верх z=0 (= низ каймы, уровень стены), тыл z=-2.5
+SLOPE_DROP = 1.5     # перепад скоса: от (d=5,z=+2.5) к (d=6.5,z=+1.0)
+SLOPE_RUN = 1.5      # прогон скоса (угол 45°)
+RIB_H = 1.0          # высота вертикального ребра: грань d=RIB_D от z=+1.0 до z=0
+RIB_D = 6.5          # положение ребра от края (лицевая грань)
+FILLET_R = 1.0       # радиусы сопряжений кайма->скос и скос->ребро на лицевом профиле (ребро->пластина R0.5)
 FLANGE_END_X = 14.0  # левый конец каймы/скоса/ребра: вертикальная торцевая стенка на x=14 (без fade)
 FLANGE_GRID_STEP = 0.3    # шаг сетки плиты фактуры варианта flange
 CHAMFER = 1.2        # фаска лицевой стороны (правый/верх/низ), 45°
@@ -444,34 +449,72 @@ def _flange_sdf_points(P):
 def _bend_profile_sz():
     """
     Сечение у края в координатах (s, z): s — расстояние от края внутрь, стена z=0.
-    Лицевая линия: кайма z=+RIM_T при s<=RIM_W, скос 45° от (RIM_W, RIM_T) к
-    (RIB_D, 0), вертикальное ребро при s=RIB_D от z=0 до z=-PLATE_DROP, далее
-    основная пластина z=-PLATE_DROP. Тыл: низ каймы z=0 при s<=RIM_W, тыльный
-    скос от (RIM_W, 0) к (RIB_D+PLATE_T, -PLATE_T), тыл ребра при s=RIB_D+PLATE_T
-    до тыла пластины z=-PLATE_DROP-PLATE_T. Тыльный скос пересекает лицевую
-    грань ребра в точке (RIB_D, z_cross): выше неё грань ребра — внутренняя
-    (материал скоса слева, ребра справа), поэтому контур идёт по тыльному скосу
-    до пересечения, а тыл ребра продолжен до z=0 (заполнение клина у излома;
-    иначе сечение самопересекается и толщина на скосе сходит на нет).
-    Под каймой и скосом — пустота.
+    Лицевая линия: кайма z=+RIM_T при s<=RIM_W; скруглённый скос 45° (дуги
+    FILLET_R на сопряжениях кайма->скос и скос->ребро, прямой участок между
+    точками касания) от (RIM_W, RIM_T) к (RIB_D, RIM_T-SLOPE_DROP); вертикальное
+    ребро при s=RIB_D (прямой участок + дуга R0.5 к пластине); основная пластина
+    z=0 (верх = низ каймы = уровень стены). Тыл: низ каймы z=0 при s<=RIM_W,
+    тыльный скос от (RIM_W, 0) к (RIB_D+PLATE_T, -(FLANGE_PLATE_T-RIB_H)),
+    тыл ребра при s=RIB_D+PLATE_T до тыла пластины z=-FLANGE_PLATE_T.
+    Полоса обрезана по тылу ребра (без участка пластины): иначе копланарные
+    грани с призмой пластины дают дубли вершин в union. Под каймой/скосом пустота.
     """
+    hyp_s = float(np.hypot(SLOPE_RUN, SLOPE_DROP))
+    n_s, n_z = SLOPE_DROP / hyp_s, SLOPE_RUN / hyp_s  # лицевая нормаль скоса в (s, z)
+    r_f = FILLET_R
+    c1_s = RIM_W + r_f * (n_z - 1.0) / n_s
+    c1_z = RIM_T - r_f
+    c2_s = RIB_D - r_f
+    c2_z = RIM_T + (-r_f - n_s * (c2_s - RIM_W)) / n_z
+    r3 = 0.5
+    c3_s, c3_z = RIB_D - r3, r3
     rib_back_d = RIB_D + PLATE_T
-    z_cross = -PLATE_T * (RIB_D - RIM_W) / (rib_back_d - RIM_W)  # тыльный скос на s=RIB_D
-    # Полоса обрезана по тылу ребра (без участка пластины): иначе её копланарные
-    # грани с призмой пластины дают дубли вершин в union (не-manifold после STL).
-    return [(0.0, 0.0), (0.0, RIM_T), (RIM_W, RIM_T), (RIB_D, 0.0),
-            (rib_back_d, 0.0), (rib_back_d, -PLATE_DROP - PLATE_T),
-            (RIB_D, -PLATE_DROP - PLATE_T), (RIB_D, float(z_cross)), (RIM_W, 0.0)]
+    z_back_end = -1.9  # тыльный скос: (RIM_W,0) -> (rib_back_d, z_back_end); -1.5 давал толщину 1.16-1.18 у ребра, -1.9 — >=1.2 на всём скосе
+    s_tan3 = c3_s  # точка касания дуги ребра с пластиной (s=6.0, z=0)
+    z_back_at = z_back_end * (s_tan3 - RIM_W) / (rib_back_d - RIM_W)  # тыльный скос на s=s_tan3
+    ang_n = float(np.arctan2(n_z, n_s))  # угол нормали скоса (~45°)
+    pts = [(0.0, 0.0), (0.0, RIM_T)]
+    n1 = 6
+    for k in range(n1 + 1):  # дуга кайма->скос: 90° -> ang_n
+        th = np.pi / 2.0 - (np.pi / 2.0 - ang_n) * k / n1
+        pts.append((c1_s + r_f * float(np.cos(th)), c1_z + r_f * float(np.sin(th))))
+    pts.append((c2_s + r_f * n_s, c2_z + r_f * n_z))  # прямой участок скоса до точки касания дуги 2
+    n2 = 6
+    for k in range(1, n2 + 1):  # дуга скос->ребро: ang_n -> 0
+        th = ang_n * (1.0 - k / n2)
+        pts.append((c2_s + r_f * float(np.cos(th)), c2_z + r_f * float(np.sin(th))))
+    pts.append((RIB_D, c3_z))  # прямой участок ребра до дуги к пластине
+    n3 = 4
+    for k in range(1, n3 + 1):  # дуга ребро->пластина R0.5: 0 -> -90°
+        th = -np.pi / 2.0 * k / n3
+        pts.append((c3_s + r3 * float(np.cos(th)), c3_z + r3 * float(np.sin(th))))
+    pts += [(rib_back_d, 0.0), (rib_back_d, -FLANGE_PLATE_T),
+            (s_tan3, -FLANGE_PLATE_T), (s_tan3, float(z_back_at)), (RIM_W, 0.0)]
+    return pts
 
 
 def _flange_outer_z(px, py):
-    """Высота лицевой поверхности без фактуры: кайма +RIM_T, скос к 0, ребро, пластина -PLATE_DROP."""
+    """Высота лицевой поверхности без фактуры (верхняя огибающая профиля): кайма +RIM_T, скруглённый скос, ребро, пластина z=0."""
+    hyp_s = float(np.hypot(SLOPE_RUN, SLOPE_DROP))
+    n_s, n_z = SLOPE_DROP / hyp_s, SLOPE_RUN / hyp_s
+    r_f = FILLET_R
+    c1_s = RIM_W + r_f * (n_z - 1.0) / n_s
+    c1_z = RIM_T - r_f
+    c2_s = RIB_D - r_f
+    c2_z = RIM_T + (-r_f - n_s * (c2_s - RIM_W)) / n_z
+    t1_s = c1_s + r_f * n_s
+    t2_s = c2_s + r_f * n_s
+
     def face_of(s):
         s = np.asarray(s, dtype=np.float64)
         z = np.full(s.shape, RIM_T)  # кайма
-        slope = (s > RIM_W) & (s < RIB_D)
-        z = np.where(slope, RIM_T - (s - RIM_W) * (RIM_T / SLOPE_RUN), z)
-        z = np.where(s >= RIB_D, -PLATE_DROP, z)  # основная пластина (ребро — вертикальный скачок на s=RIB_D)
+        arc1 = (s > c1_s) & (s < t1_s)
+        z = np.where(arc1, c1_z + np.sqrt(np.maximum(r_f ** 2 - (s - c1_s) ** 2, 0.0)), z)
+        slope = (s >= t1_s) & (s < t2_s)
+        z = np.where(slope, RIM_T - (s - RIM_W) * (SLOPE_DROP / SLOPE_RUN), z)
+        arc2 = (s >= t2_s) & (s < RIB_D)
+        z = np.where(arc2, c2_z + np.sqrt(np.maximum(r_f ** 2 - (s - c2_s) ** 2, 0.0)), z)
+        z = np.where(s >= RIB_D, 0.0, z)  # основная пластина z=0 (ребро — вертикальный скачок на s=RIB_D)
         return z
 
     fw = LID_W - CLEARANCE
@@ -480,11 +523,11 @@ def _flange_outer_z(px, py):
     # торцевой стенки тела (x=FLANGE_END_X-0.6..-0.3): иначе её поверхности касаются
     # стенки почти по касательной и union даёт дубли вершин (не-manifold после STL).
     # Стенка тела — вертикальная на x=FLANGE_END_X. Для плиты переход — от уровня
-    # пластины (-PLATE_DROP) к профилю каймы/скоса/ребра.
+    # пластины (z=0) к профилю каймы/скоса/ребра.
     end_factor = smoothstep((px - (FLANGE_END_X - 0.6)) / 0.3)
     z_right = face_of(fw - px)
-    z_top = -PLATE_DROP + (face_of(fy1 - py) + PLATE_DROP) * end_factor
-    z_bot = -PLATE_DROP + (face_of(py - fy0) + PLATE_DROP) * end_factor
+    z_top = face_of(fy1 - py) * end_factor
+    z_bot = face_of(py - fy0) * end_factor
     return np.maximum(z_right, np.maximum(z_top, z_bot))
 
 
@@ -517,7 +560,7 @@ def build_flange_body():
             plate_poly.append((cx_r + r_in * np.cos(a), cy_hi + r_in * np.sin(a)))
         plate_poly += [(cx_r, fy1 - d_in), (FLANGE_END_X, fy1 - d_in),
                        (FLANGE_END_X, fy1), (0.0, fy1)]
-    body = prism_manifold(plate_poly, EX, EY, EZ, -PLATE_DROP - PLATE_T, -PLATE_DROP)
+    body = prism_manifold(plate_poly, EX, EY, EZ, -FLANGE_PLATE_T, 0.0)
     # Правый край: сечение в (x, z), s = fw - x; вытяжка вдоль Y с запасом.
     right_poly = [(fw - s, z) for s, z in prof]
     body = body + prism_manifold(right_poly, EX, EZ, EY, fy0 - 1.0, fy1 + 1.0)
@@ -541,7 +584,7 @@ def build_flange_body():
         body = body + prism_manifold(poly, u, v, EZ, z0, z1)
     # Обрезка призмой контура flange: углы R5 не вылезают квадратом.
     contour_poly = rounded_rect_right_corners(0.0, fw, fy0, fy1, CORNER_R)
-    clip = prism_manifold(contour_poly, EX, EY, EZ, -PLATE_DROP - PLATE_T - 1.0, RIM_T + 2.0)
+    clip = prism_manifold(contour_poly, EX, EY, EZ, -FLANGE_PLATE_T - 1.0, RIM_T + 2.0)
     return body ^ clip
 
 
