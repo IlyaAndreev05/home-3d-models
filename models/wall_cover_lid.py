@@ -61,10 +61,10 @@ CLEARANCE=0.5 мм справа/сверху/снизу от номинальн�
 Внутренний угол каймы в правых углах (где сходятся полосы) скруглён R3 в плане.
 Фактура — по всей лицевой поверхности (кайма, изгиб, скос, пластина; гашение
 только у кромки 1.5 мм). Язычка нет. Реализация: CSG на manifold3d —
-центральная пластина-призма (z -2.5..0, отступлена до стыка скоса с пластиной)
-+ полосы скоса по трём краям без miter-резаков (стык в углах заподлицо по диагонали)
-+ рамка каймы (призма z 0..2.5 с внутренним контуром R3 в углах), всё обрезанное
-пересечением с призмой контура с зазором; плита фактуры шагом 0.3 мм утоплена в лист на 0.8 мм.
+пластина-призма по нижней кривой лофта (z -2.5..0) + лофт скоса (одна непрерывная
+поверхность по контуру: кольца — смещения внутреннего контура каймы, в углах конические
+поверхности без пересечений) + рамка каймы (призма z 0..2.5 с внутренним контуром R3),
+всё обрезанное пересечением с призмой контура с зазором; плита фактуры шагом 0.3 мм утоплена в лист на 0.8 мм.
 Bbox 119.5x164x~6.5.
 
 Ориентация экспорта (печать): задняя сторона вниз на стол (z=0),
@@ -534,63 +534,147 @@ def _flange_outer_z(px, py):
 
 
 def build_flange_body():
-    """Тело flange CSG: центральная пластина + полосы скоса без miter-резаков (стык заподлицо
-    по диагонали) + рамка каймы с внутренним контуром R3, обрезанные контуром с зазором."""
+    """Тело flange CSG: пластина-призма по нижней кривой лофта + лофт скоса (одна непрерывная
+    поверхность по контуру, без полос/miter) + рамка каймы с внутренним контуром R3."""
     fw = LID_W - CLEARANCE
     fy0, fy1 = CLEARANCE, LID_H - CLEARANCE
     prof = _bend_profile_sz()
-    d_in = float(_flange_junction_s())  # пластина отступлена до стыка скоса с пластиной (под скосом/каймой пустота)
-    # Центральная пластина: контур flange, отступлённый на d_in от правого/верхнего/нижнего
-    # краёв на всю длину (под скосом и каймой — пустота, в т.ч. у левого края);
-    # полосы каймы сверху/снизу идут до x=0 встык с левым торцом пластины.
-    cx_r = fw - CORNER_R
-    cy_lo, cy_hi = fy0 + CORNER_R, fy1 - CORNER_R
-    if d_in >= CORNER_R:
-        plate_poly = [(0.0, fy0 + d_in), (fw - d_in, fy0 + d_in),
-                      (fw - d_in, fy1 - d_in), (0.0, fy1 - d_in)]
-    else:
-        r_in = CORNER_R - d_in
-        n_arc = max(2, int(round(90.0 / ARC_STEP_DEG)))
-        plate_poly = [(0.0, fy0 + d_in), (cx_r, fy0 + d_in)]
-        for k in range(n_arc + 1):  # нижний правый угол пластины
-            a = np.radians(-90.0 + 90.0 * k / n_arc)
-            plate_poly.append((cx_r + r_in * np.cos(a), cy_lo + r_in * np.sin(a)))
-        plate_poly.append((fw - d_in, cy_hi))
-        for k in range(n_arc + 1):  # верхний правый угол пластины
-            a = np.radians(90.0 * k / n_arc)
-            plate_poly.append((cx_r + r_in * np.cos(a), cy_hi + r_in * np.sin(a)))
-        plate_poly += [(cx_r, fy1 - d_in), (0.0, fy1 - d_in)]
-    body = prism_manifold(plate_poly, EX, EY, EZ, -FLANGE_PLATE_T, 0.0)
-    # Полосы скоса/пластины: профиль от s=4.5 (плоская кайма s<5 — рамка ниже, с перекрытием
-    # 0.5 мм в неё; тыл полосы на s=4.5 приподнят до z=0.3 — без совпадающих граней с рамкой).
-    # Полосы НЕ режутся miter-резаками: в углах пересекаются, тыльные и лицевые поверхности
-    # сходятся заподлицо по диагонали (огибающие min/max), торцов полос наружу нет.
-    prof_s = [(4.5, 0.3), (4.5, RIM_T)] + [p for p in prof if p[0] >= RIM_W - 1e-9] + [(4.5, 0.3)]
-    right_poly = [(fw - s, z) for s, z in prof_s]
-    body = body + prism_manifold(right_poly, EX, EZ, EY, fy0 - 1.0, fy1 + 1.0)
-    # Верхний край: сечение в (y, z), s = fy1 - y; полоса на всю длину до левого торца x=0.
-    top_poly = [(fy1 - s, z) for s, z in prof_s]
-    body = body + prism_manifold(top_poly, EY, EZ, EX, 0.0, fw + 1.0)
-    # Нижний край: сечение в (y, z), s = y - fy0; полоса на всю длину до левого торца x=0.
-    bot_poly = [(fy0 + s, z) for s, z in prof_s]
-    body = body + prism_manifold(bot_poly, EY, EZ, EX, 0.0, fw + 1.0)
-    # Рамка каймы: призма z=0..RIM_T по контуру минус внутренний контур (отступ RIM_W,
-    # внутренние углы скруглены R3 в плане). Внутренняя граница каймы — вертикальная
-    # цилиндрическая поверхность дуги от z=0 до z=2.5; ниже неё сразу поверхность скоса.
+    sp = float(_flange_junction_s())  # стык скоса с пластиной (s=9.157)
+    # --- Лофт скоса: одна непрерывная поверхность по всему контуру (без полос и miter).
+    # Кольца — смещения внутреннего контура каймы внутрь на (s-5) с радиусом углов
+    # max(3-(s-5), 0.5) концентрично; станции — профиль v14 (лицевая и тыльная линии).
+    idx14 = next(i for i, p in enumerate(prof) if abs(p[0] - 14.0) < 1e-9 and abs(p[1]) < 1e-9)
+    face_full, back_full = prof[1:idx14 + 1], prof[idx14 + 1:]
+    face_st = [(4.5, RIM_T - 0.01)] + [(s, z) for s, z in face_full if RIM_W - 1e-9 <= s <= sp + 1e-9]
+    back_st = ([(4.5, -0.01)]
+               + [(s, z) for s, z in reversed(back_full) if RIM_W - 1e-9 <= s <= sp + 1e-9]
+               + [(sp + 0.5, -FLANGE_PLATE_T)])
     R3 = INNER_CORNER_R
-    cox, coy_t, coy_b = fw - RIM_W, fy1 - RIM_W, fy0 + RIM_W
-    Of_t = (cox - R3, coy_t - R3)   # центр дуги R3 верхнего правого угла (на диагонали)
-    Of_b = (cox - R3, coy_b + R3)   # центр дуги R3 нижнего правого угла
+    Of_t = (fw - RIM_W - R3, fy1 - RIM_W - R3)   # (111.5, 156.5)
+    Of_b = (fw - RIM_W - R3, fy0 + RIM_W + R3)   # (111.5, 8.5)
 
-    def _arc_pts(oc, a1_deg, a2_deg, n=12):
-        return [(oc[0] + R3 * float(np.cos(np.radians(a1_deg + (a2_deg - a1_deg) * k / n))),
-                 oc[1] + R3 * float(np.sin(np.radians(a1_deg + (a2_deg - a1_deg) * k / n))))
-                for k in range(1, n + 1)]
+    def _ring_pts(s_off):
+        """Кольцо лофта на смещении s_off от внешнего контура: открытая ломаная от левого
+        конца верхней кромки (0, fy1-s_off) по трём сторонам к (0, fy0+s_off). Параметризация
+        по сегментам (прямые/дуги с фиксированным числом точек) — соответствие точек между
+        кольцами без скручивания в углах. Дуга угла: при смещении d=s_off-5 <= 2.5 —
+        концентричная R3-d; дальше R0.5 с центром, уходящим по биссектрисе."""
+        d = s_off - RIM_W
+        if d <= 2.5:
+            r = R3 - d
+            oc_t = (fw - RIM_W - R3, fy1 - RIM_W - R3)
+            oc_b = (fw - RIM_W - R3, fy0 + RIM_W + R3)
+        else:
+            r = 0.5
+            oc_t = (fw - RIM_W - d - r, fy1 - RIM_W - d - r)
+            oc_b = (fw - RIM_W - d - r, fy0 + RIM_W + d + r)
+        yt, yb, xr = fy1 - s_off, fy0 + s_off, fw - s_off
+        pts = []
 
+        def _seg(p, q, n):
+            for i in range(n):
+                pts.append((p[0] + (q[0] - p[0]) * i / n, p[1] + (q[1] - p[1]) * i / n))
+
+        def _arc(oc, a1, a2, n):
+            for i in range(n):
+                a = np.radians(a1 + (a2 - a1) * i / n)
+                pts.append((oc[0] + r * float(np.cos(a)), oc[1] + r * float(np.sin(a))))
+
+        _seg((0.0, yt), (oc_t[0], yt), 90)
+        _arc(oc_t, 90.0, 0.0, 18)
+        _seg((xr, oc_t[1]), (xr, oc_b[1]), 120)
+        _arc(oc_b, 0.0, -90.0, 18)
+        _seg((oc_b[0], yb), (0.0, yb), 90)
+        pts.append((0.0, yb))
+        return np.array(pts, dtype=np.float64)
+
+    def _earclip(poly):
+        """Триагуляция простого полигона (y,z) ушным отсечением; индексы в исходный список."""
+        n = len(poly)
+        idx = list(range(n))
+        area2 = sum(poly[i][0] * poly[(i + 1) % n][1] - poly[(i + 1) % n][0] * poly[i][1] for i in range(n))
+        if area2 < 0:
+            idx.reverse()
+
+        def _cross(a, b, c):
+            return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+        def _in_tri(p, a, b, c):
+            return _cross(a, b, p) > 1e-12 and _cross(b, c, p) > 1e-12 and _cross(c, a, p) > 1e-12
+
+        tris = []
+        guard = 0
+        while len(idx) > 3 and guard < 10000:
+            guard += 1
+            clipped = False
+            for t in range(len(idx)):
+                i0, i1, i2 = idx[t - 1], idx[t], idx[(t + 1) % len(idx)]
+                a, b, c = poly[i0], poly[i1], poly[i2]
+                if _cross(a, b, c) <= 1e-12:
+                    continue
+                if any(_in_tri(poly[j], a, b, c) for j in idx if j not in (i0, i1, i2)):
+                    continue
+                tris.append((i0, i1, i2))
+                del idx[t]
+                clipped = True
+                break
+            if not clipped:
+                break
+        if len(idx) == 3:
+            tris.append(tuple(idx))
+        return tris
+
+    verts, faces = [], []
+
+    def _add_rings(stations):
+        grid = []
+        for s_off, z in stations:
+            row = []
+            for x, y in _ring_pts(s_off):
+                row.append(len(verts))
+                verts.append((float(x), float(y), float(z)))
+            grid.append(row)
+        return grid
+
+    fidx = _add_rings(face_st)
+    bidx = _add_rings(back_st)
+    N = len(fidx[0])
+
+    def _quad(a, b, c, d):
+        faces.append((a, b, c))
+        faces.append((a, c, d))
+
+    for i in range(len(face_st) - 1):  # лицевая поверхность (нормаль наружу вверх)
+        for k in range(N - 1):
+            _quad(fidx[i][k], fidx[i + 1][k], fidx[i + 1][k + 1], fidx[i][k + 1])
+    for j in range(len(back_st) - 1):  # тыльная поверхность (нормаль наружу вниз)
+        for k in range(N - 1):
+            _quad(bidx[j][k], bidx[j][k + 1], bidx[j + 1][k + 1], bidx[j + 1][k])
+    for k in range(N - 1):  # верхняя стенка лофта (внутри рамки каймы)
+        _quad(fidx[0][k], fidx[0][k + 1], bidx[0][k + 1], bidx[0][k])
+    for k in range(N - 1):  # нижняя стенка лофта (внутри призмы пластины)
+        _quad(fidx[-1][k], bidx[-1][k], bidx[-1][k + 1], fidx[-1][k + 1])
+    # Торцы лофта на левом крае (x=0): профиль-сечение, ear-clipping, нормаль -x.
+    cap_t = [bidx[j][0] for j in range(len(back_st))] + [fidx[i][0] for i in reversed(range(len(face_st)))]
+    cap_b = [fidx[i][-1] for i in range(len(face_st))] + [bidx[j][-1] for j in reversed(range(len(back_st)))]
+    for cap in (cap_t, cap_b):
+        poly2d = [(verts[g][1], verts[g][2]) for g in cap]
+        for a, b, c in _earclip(poly2d):
+            faces.append((cap[a], cap[c], cap[b]))
+    loft_tm = trimesh.Trimesh(vertices=np.array(verts, dtype=np.float64),
+                              faces=np.array(faces, dtype=np.int64), process=False)
+    if loft_tm.volume < 0:
+        loft_tm.invert()
+    loft = Manifold(Mesh(vert_properties=loft_tm.vertices.astype(np.float32),
+                         tri_verts=loft_tm.faces.astype(np.uint32)))
+    # Пластина: призма по нижней кривой лофта (общие точки кольца), верх z=0, низ z=-2.5.
+    plate_poly = [(float(x), float(y)) for x, y in _ring_pts(sp)][::-1]
+    body = prism_manifold(plate_poly, EX, EY, EZ, -FLANGE_PLATE_T, 0.0) + loft
+    # Рамка каймы: призма z=0..RIM_T по контуру минус внутренний контур (отступ RIM_W,
+    # внутренние углы скруглены R3 в плане). Внутренний контур — те же точки кольца лофта
+    # на s=5 (общие вершины с лофтом, без щелевых граней на стыке).
     contour_poly = rounded_rect_right_corners(0.0, fw, fy0, fy1, CORNER_R)
-    inner_poly = ([(0.0, coy_b), (cox - R3, coy_b)] + _arc_pts(Of_b, -90.0, 0.0)
-                  + [(cox, coy_t - R3)] + _arc_pts(Of_t, 0.0, 90.0)
-                  + [(cox - R3, coy_t), (0.0, coy_t)])
+    inner_poly = [(float(x), float(y)) for x, y in _ring_pts(RIM_W)][::-1]
     frame = (prism_manifold(contour_poly, EX, EY, EZ, 0.0, RIM_T)
              - prism_manifold(inner_poly, EX, EY, EZ, -1.0, RIM_T + 1.0))
     body = body + frame
