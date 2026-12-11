@@ -3,16 +3,23 @@
 Крышка отверстия в стене 165x120 мм с фактурой декоративной штукатурки.
 
 Геометрия (все размеры в мм, STL в мм):
-  - Лицевая пластина 120 (ширина X) x 165 (высота Y), толщина PLATE_T=4.
+  - Лицевая пластина 120 (ширина X) x 165 (высота Y), толщина PLATE_T=1.6 —
+    тонкая кайма заподлицо: лицевая поверхность с фактурой выступает над
+    стеной максимум на 1.6 + 0.8 (фактура) ~= 2.4 мм.
   - Правые углы (верхний и нижний) скруглены R5, левые — прямые:
     левый край заходит под штукатурку/стену.
   - Сзади по правому, верхнему и нижнему краям — язычок: отступ от краёв
     TONGUE_INSET=8, выступ назад TONGUE_DEPTH=6 от задней плоскости
-    пластины. Слева язычка нет (язычок — П-образная рамка, открытая влево).
+    пластины, полоса TONGUE_W=3. Слева язычка нет (язычок — П-образная
+    рамка, открытая влево). Углы язычка в месте вставки в дырку
+    скруглены: внешний контур R5 (TONGUE_CORNER_R), внутренний R2 —
+    концентрично, центры дуг в углах рамки.
   - Левый край: клиновидный сход на нет — толщина плавно (smoothstep)
-    уменьшается от 4 мм до WEDGE_TIP_T=1.2 мм на последних LEFT_WEDGE_W=12 мм.
-  - Лицевая сторона: фаска CHAMFER=2 мм под 45° по периметру, фактура
-    у краёв сходит на нет (полоса EDGE_FADE=4 мм поверх фаски).
+    уменьшается от 1.6 мм до WEDGE_TIP_T=0.8 мм на последних
+    LEFT_WEDGE_W=12 мм.
+  - Лицевая сторона: фаска CHAMFER=1.2 мм под 45° по правому, верхнему
+    и нижнему краям (у левого края фаску заменяет клин), фактура у краёв
+    сходит на нет (полоса EDGE_FADE=4 мм поверх фаски).
 
 Фактура штукатурки — по фотографии с линейкой (PHOTO_PATH):
   Калибровка: на фото линейка 0-16 см вдоль левого края. Детект всех
@@ -34,7 +41,8 @@
 углами. Тело замкнутое (watertight).
 
 Ориентация экспорта (печать): задняя сторона (язычок) вниз на стол
-(z=0), фактура сверху. Итоговый bbox ~120 x 165 x 10.8 мм.
+(z=0), фактура сверху. Итоговый bbox ~120 x 165 x 8.4 мм
+(6 язычок + 1.6 пластина + 0.8 фактура).
 
 Запуск (системный python3, нужны numpy, PIL, trimesh):
     python3 models/wall_cover_lid.py
@@ -53,19 +61,21 @@ from PIL import Image, ImageFilter
 LID_H = 165.0        # высота лицевой пластины (Y)
 LID_W = 120.0        # ширина лицевой пластины (X)
 CORNER_R = 5.0       # радиус скругления правых углов
-PLATE_T = 4.0        # толщина пластины
+PLATE_T = 1.6        # толщина пластины (тонкая кайма заподлицо)
 TONGUE_INSET = 8.0   # отступ язычка от краёв пластины
 TONGUE_DEPTH = 6.0   # выступ язычка назад от задней плоскости пластины
 TEXTURE_DEPTH = 0.8  # глубина фактуры штукатурки
 EDGE_FADE = 4.0      # полоса гашения фактуры у периметра (поверх фаски)
-CHAMFER = 2.0        # фаска лицевой стороны по периметру, 45°
+CHAMFER = 1.2        # фаска лицевой стороны (правый/верх/низ), 45°
 LEFT_WEDGE_W = 12.0  # ширина клиновидного схода у левого края
 GRID_STEP = 0.6      # шаг сетки лицевой поверхности
 
-# Дополнительные параметры (в задании не нормированы — выбраны здесь):
-TONGUE_W = 4.0       # ширина полосы язычка
-TONGUE_END_X = 16.0  # левый конец верхнего/нижнего язычка (от левого края)
-WEDGE_TIP_T = 1.2    # толщина пластины на самом левом крае (клин на нет)
+# Дополнительные параметры:
+TONGUE_W = 3.0            # ширина полосы язычка
+TONGUE_CORNER_R = 5.0     # радиус внешнего контура углов язычка
+TONGUE_CORNER_R_IN = TONGUE_CORNER_R - TONGUE_W  # внутренний контур: R2
+TONGUE_END_X = 16.0       # левый конец верхнего/нижнего язычка (от левого края)
+WEDGE_TIP_T = 0.8        # толщина пластины на самом левом крае (клин на нет)
 
 # Фото штукатурки с линейкой (исходник фактуры):
 PHOTO_PATH = "/home/ilya/.omp/agent/blobs/027ea816bcfcdc16b9b37f1d4b097082e4e7529967ac68a1278d8b8cb1c910e5.png"
@@ -88,7 +98,7 @@ BG_SIGMA_MM = 20.0      # масштаб крупномасштабного фо
 
 # Уровни Z в печатной ориентации: язычок вниз на стол.
 Z_BACK = TONGUE_DEPTH              # задняя плоскость пластины (6)
-Z_FRONT = Z_BACK + PLATE_T         # лицевая плоскость без фактуры (10)
+Z_FRONT = Z_BACK + PLATE_T         # лицевая плоскость без фактуры (7.6)
 
 
 def project_root():
@@ -181,17 +191,52 @@ def contour_distance(xs, ys):
         d = np.where(in_corner, d_arc, d)
     return d
 
+def chamfer_distance(xs, ys):
+    """
+    Расстояние до краёв, где идёт фаска: правый, верхний, нижний
+    (левый край исключён — там фаску заменяет клин, иначе фаска 1.2 мм
+    срезала бы клин 0.8 мм на нет). В правых углах — расстояние до дуги.
+    """
+    X, Y = np.meshgrid(xs, ys)
+    d = np.minimum(np.minimum(LID_W - X, Y), LID_H - Y)
+    for cy in (CORNER_R, LID_H - CORNER_R):
+        in_corner = (X >= LID_W - CORNER_R) & ((Y <= CORNER_R) if cy == CORNER_R
+                                               else (Y >= LID_H - CORNER_R))
+        d_arc = CORNER_R - np.hypot(X - (LID_W - CORNER_R), Y - cy)
+        d = np.where(in_corner, d_arc, d)
+    return d
+
+
+def _in_rounded_rect(X, Y, x0, x1, y0, y1, r, cx):
+    """
+    Точки внутри прямоугольника [x0,x1]x[y0,y1] с правыми углами,
+    скруглёнными радиусом r вокруг центров (cx, y0+r) и (cx, y1-r).
+    """
+    inside = (X >= x0) & (X <= x1) & (Y >= y0) & (Y <= y1)
+    for cy in (y0 + r, y1 - r):
+        in_corner = (X >= x1 - r) & ((Y <= y0 + r) if cy == y0 + r
+                                     else (Y >= y1 - r))
+        inside &= ~in_corner | (np.hypot(X - cx, Y - cy) <= r)
+    return inside
+
 
 def tongue_mask(X, Y):
-    """Маска язычка на задней стороне: П-образная рамка (справа/верх/низ)."""
-    x_out = LID_W - TONGUE_INSET            # внешняя граница язычка справа
-    x_in = x_out - TONGUE_W                 # внутренняя граница
-    right = (X >= x_in) & (X <= x_out) & (Y >= TONGUE_INSET) & (Y <= LID_H - TONGUE_INSET)
-    top = (Y >= LID_H - TONGUE_INSET - TONGUE_W) & (Y <= LID_H - TONGUE_INSET) \
-        & (X >= TONGUE_END_X) & (X <= x_out)
-    bottom = (Y >= TONGUE_INSET) & (Y <= TONGUE_INSET + TONGUE_W) \
-        & (X >= TONGUE_END_X) & (X <= x_out)
-    return right | top | bottom
+    """
+    Маска язычка на задней стороне: П-образная рамка (справа/верх/низ)
+    между внешним и внутренним контурами. Внешний контур — отступ
+    TONGUE_INSET от краёв пластины, углы R5; внутренний — ещё на
+    TONGUE_W внутрь, углы R2; центры дуг общие (концентрично).
+    """
+    x_out = LID_W - TONGUE_INSET                 # 112: внешняя граница справа
+    y_out_lo, y_out_hi = TONGUE_INSET, LID_H - TONGUE_INSET   # 8..157
+    x_in = x_out - TONGUE_W                      # 109: внутренняя граница
+    y_in_lo, y_in_hi = y_out_lo + TONGUE_W, y_out_hi - TONGUE_W  # 11..154
+    cx = x_out - TONGUE_CORNER_R                 # 107: центр дуг углов
+    outer = _in_rounded_rect(X, Y, TONGUE_END_X, x_out, y_out_lo, y_out_hi,
+                             TONGUE_CORNER_R, cx)
+    inner = _in_rounded_rect(X, Y, TONGUE_END_X, x_in, y_in_lo, y_in_hi,
+                             TONGUE_CORNER_R_IN, cx)
+    return outer & ~inner
 
 
 def build_solid():
@@ -206,10 +251,11 @@ def build_solid():
 
     d = contour_distance(xs, ys)
     inside = d >= 0.0
+    d_ch = chamfer_distance(xs, ys)  # фаска: правый/верх/низ (без левого края)
 
     # --- Верх (лицевая сторона) ---
-    chamfer_drop = np.clip(CHAMFER - d, 0.0, CHAMFER)
-    # Клин у левого края: толщина 1.2 -> 4.0 на LEFT_WEDGE_W (smoothstep).
+    chamfer_drop = np.clip(CHAMFER - d_ch, 0.0, CHAMFER)
+    # Клин у левого края: толщина 0.8 -> 1.6 на LEFT_WEDGE_W (smoothstep).
     wedge_t = Z_BACK + WEDGE_TIP_T + (PLATE_T - WEDGE_TIP_T) * smoothstep(X / LEFT_WEDGE_W)
     z_top = np.minimum(Z_FRONT - chamfer_drop, wedge_t)
     # Фактура: гасится на фаске и в полосе EDGE_FADE у периметра.
