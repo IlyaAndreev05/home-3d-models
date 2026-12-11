@@ -50,8 +50,8 @@ rounded-rect контуру (дуги с шагом ARC_STEP_DEG=1.5°, погр
 R5, слева прямой край без клина). Центр: лицевая плоскость z=1.6 (уровень
 стены), тыл z=0. По правому/верхнему/нижнему краям лист круто отгибается
 вперёд на 5 мм: лицевая поверхность каймы z=6.6, тыл каймы z=5.0, основание
-изгиба на уровне стены. Изгиб прямолинейный под ~80° к плоскости пластины
-(прогон FLANGE_BEND_RUN~0.88 мм на подъём 5 мм, без длинного пологого скоса),
+изгиба на уровне стены. Изгиб скруглённый (внутренний радиус FLANGE_BEND_R_IN=1.5 мм)
+с прямолинейным участком под ~80° к плоскости пластины (без длинного пологого скоса),
 полоса каймы FLANGE_LAND=5 мм у края. У левых концов верхнего/нижнего отгиба
 подъём обрывается вертикальной торцевой стенкой на x=FLANGE_END_X=14 мм
 (без fade). Под изгибом — пустота (сечение листа не заполнено ниже внутренней
@@ -106,8 +106,9 @@ TEX_LIFT = 0.03  # подъём фактуры плоского варианта
 FLANGE_RISE = 5.0    # подъём отгиба вперёд над плоскостью центра (лицевая кайма z=6.6, тыл каймы z=5.0)
 FLANGE_LAND = 5.0    # ширина плоской полосы у края на высоте подъёма
 FLANGE_END_X = 14.0  # левый конец верхнего/нижнего отгиба: вертикальная торцевая стенка на x=14 (без fade)
-FLANGE_BEND_ANGLE = 80.0  # угол крутого изгиба к плоскости пластины, градусы
-FLANGE_BEND_RUN = FLANGE_RISE / np.tan(np.radians(FLANGE_BEND_ANGLE))  # прогон изгиба по горизонтали ~0.88 мм на подъём 5 мм
+FLANGE_BEND_ANGLE = 80.0  # угол прямолинейного участка изгиба к плоскости пластины, градусы
+FLANGE_BEND_RUN = FLANGE_RISE / np.tan(np.radians(FLANGE_BEND_ANGLE))  # прогон прямолинейного участка ~0.88 мм на подъём 5 мм
+FLANGE_BEND_R_IN = 1.5  # внутренний радиус скруглённого изгиба (наружный = R_IN + толщина листа)
 FLANGE_GRID_STEP = 0.3    # шаг сетки плиты фактуры варианта flange
 CHAMFER = 1.2        # фаска лицевой стороны (правый/верх/низ), 45°
 LEFT_WEDGE_W = 12.0  # ширина клиновидного схода у левого края
@@ -428,73 +429,104 @@ def _sdf_points(P, three_edges=False):
 def _bend_profile_sz():
     """
     Сечение гнутого листа в координатах (s, z): s — расстояние от края внутрь,
-    z — высота. Наружная (лицевая) линия: кайма z=6.6 при s<=FLANGE_LAND,
-    прямолинейный изгиб под FLANGE_BEND_ANGLE (~80°) с прогоном
-    FLANGE_BEND_RUN по горизонтали на подъём FLANGE_RISE, далее центр z=1.6.
-    Внутренняя линия параллельна наружной со сдвигом по нормали на толщину
-    листа PLATE_T (кайма z=5.0, центр z=0); изломы внутренней линии — пересечения
-    смещённой линии изгиба с плоскостями z=5.0 и z=0. Под изгибом — пустота:
-    сечение не заполнено ниже внутренней линии изгиба.
+    z — высота. Наружная линия: кайма z=6.6 при s<=FLANGE_LAND, далее дуга
+    наружного радиуса R_OUT=FLANGE_BEND_R_IN+PLATE_T с центром в точке касания
+    с каймой (s=FLANGE_LAND, z=6.6-R_OUT), затем прямолинейный участок под
+    FLANGE_BEND_ANGLE (~80°) до плоскости центра z=1.6. Внутренняя линия —
+    концентричная дуга R_IN и параллельный прямолинейный участок (толщина
+    листа по нормали везде PLATE_T), кайма z=5.0, центр z=0. Скругление нужно,
+    чтобы под каймой была пустота со всех трёх сторон: при остром изломе
+    вертикальное сечение у внутреннего края каймы (s=FLANGE_LAND) сплошное.
     """
     t = PLATE_T
-    rise = FLANGE_RISE
     land = FLANGE_LAND
-    run = FLANGE_BEND_RUN
-    z_face_land = t + rise
-    z_back_land = rise
-    hyp = float(np.hypot(run, rise))
-    n_s, n_z = rise / hyp, run / hyp  # лицевая нормаль изгиба в (s, z)
-    # Точка внутренней линии изгиба (смещение наружной вершины каймы по нормали).
-    s1 = land - t * n_s
-    z1 = z_face_land - t * n_z
-    slope = -rise / run  # dz/ds линии изгиба (edge -> центр)
-
-    def s_at(z):
-        return s1 + (z - z1) / slope
-
-    s_inner_land = float(s_at(z_back_land))
-    s_inner_center = float(s_at(0.0))
-    s_max = 10.0  # полоса уходит в пластину с запасом перекрытия
-    return [(0.0, z_back_land), (0.0, z_face_land), (land, z_face_land),
-            (land + run, t), (s_max, t), (s_max, 0.0),
-            (s_inner_center, 0.0), (s_inner_land, z_back_land)]
+    z_face = t + FLANGE_RISE
+    z_back = FLANGE_RISE
+    r_in = FLANGE_BEND_R_IN
+    r_out = r_in + t
+    cz = z_face - r_out  # центр дуг на вертикали точки касания с каймой
+    ang = np.radians(90.0 - FLANGE_BEND_ANGLE)  # нормаль прямолинейного участка: 10° от оси s
+    n_s, n_z = float(np.cos(ang)), float(np.sin(ang))
+    d_s, d_z = float(np.sin(ang)), float(-np.cos(ang))  # направление изгиба edge -> центр
+    t_out_s, t_out_z = land + r_out * n_s, cz + r_out * n_z
+    t_in_s, t_in_z = land + r_in * n_s, cz + r_in * n_z
+    e_out_s = t_out_s + (t - t_out_z) * d_s / d_z  # выход наружной линии на z=PLATE_T
+    e_in_s = t_in_s + (0.0 - t_in_z) * d_s / d_z   # выход внутренней линии на z=0
+    s_max = 12.0  # полоса уходит в пластину с запасом перекрытия
+    pts = [(0.0, z_back), (0.0, z_face), (land, z_face)]
+    n_arc = max(2, int(round((90.0 - np.degrees(ang)) / 5.0)))
+    for k in range(1, n_arc + 1):  # наружная дуга: 90° -> 10° (k=0 — точка касания, уже есть)
+        th = np.radians(90.0 - (90.0 - np.degrees(ang)) * k / n_arc)
+        pts.append((land + r_out * float(np.cos(th)), cz + r_out * float(np.sin(th))))
+    pts += [(float(e_out_s), t), (s_max, t), (s_max, 0.0), (float(e_in_s), 0.0),
+            (float(t_in_s), float(t_in_z))]
+    for k in range(1, n_arc):  # внутренняя дуга обратно: 15°..85° (10° — T_in выше, 90° — точка касания ниже)
+        th = np.radians(np.degrees(ang) + (90.0 - np.degrees(ang)) * k / n_arc)
+        pts.append((land + r_in * float(np.cos(th)), cz + r_in * float(np.sin(th))))
+    pts.append((land, z_back))
+    return pts
 
 
 def _flange_outer_z(px, py):
     """Высота наружной (лицевой) поверхности листа без фактуры в точке (px, py)."""
-    run = FLANGE_BEND_RUN
+    land = FLANGE_LAND
+    r_out = FLANGE_BEND_R_IN + PLATE_T
+    cz = PLATE_T + FLANGE_RISE - r_out
+    ang = np.radians(90.0 - FLANGE_BEND_ANGLE)
+    n_s, n_z = float(np.cos(ang)), float(np.sin(ang))
+    d_s, d_z = float(np.sin(ang)), float(-np.cos(ang))
+    t_out_s, t_out_z = land + r_out * n_s, cz + r_out * n_z
+    e_out_s = t_out_s + (PLATE_T - t_out_z) * d_s / d_z
 
     def rise_of(s):
-        return FLANGE_RISE * np.clip((FLANGE_LAND + run - s) / run, 0.0, 1.0)
+        s = np.asarray(s, dtype=np.float64)
+        z = np.full(s.shape, PLATE_T + FLANGE_RISE)  # кайма
+        arc = (s > land) & (s < t_out_s)
+        z = np.where(arc, cz + np.sqrt(np.maximum(r_out ** 2 - (s - land) ** 2, 0.0)), z)
+        straight = (s >= t_out_s) & (s < e_out_s)
+        z = np.where(straight, t_out_z + (s - t_out_s) * d_s / d_z, z)
+        z = np.where(s >= e_out_s, PLATE_T, z)
+        return z - PLATE_T
 
+    # У левых концов верхнего/нижнего отгиба плита фактуры переходит на подъём левее
+    # торцевой стенки тела (x=FLANGE_END_X-0.6..-0.3): иначе её поверхности касаются
+    # стенки/внутренней поверхности изгиба почти по касательной и union даёт
+    # дубли вершин (не-manifold после округления STL). Стенка тела — вертикальная на x=FLANGE_END_X.
+    end_factor = smoothstep((px - (FLANGE_END_X - 0.6)) / 0.3)
     r_right = rise_of(LID_W - px)
-    r_top = np.where(px >= FLANGE_END_X, rise_of(LID_H - py), 0.0)
-    r_bot = np.where(px >= FLANGE_END_X, rise_of(py), 0.0)
+    r_top = rise_of(LID_H - py) * end_factor
+    r_bot = rise_of(py) * end_factor
     return PLATE_T + np.maximum(r_right, np.maximum(r_top, r_bot))
 
 
 def build_flange_body():
     """Тело flange CSG: центральная пластина + полосы крутого изгиба по трём краям + рамка каймы, обрезанные контуром."""
     prof = _bend_profile_sz()
-    d_in = prof[6][0]  # подошва внутренней линии изгиба: s, где она выходит на z=0
+    d_in = min(s for s, z in prof if abs(z) < 1e-9 and s < 11.9)  # подошва внутренней линии изгиба на z=0
     # Центральная пластина: контур, отступлённый на d_in от правого/верхнего/нижнего
     # краёв (под изгибом и каймой — пустота до z=0); у левых концов верхнего/нижнего
-    # отгиба (x<FLANGE_END_X) пластина доходит до краёв. Правые углы — концентричные R5-d_in.
-    r_in = CORNER_R - d_in
-    n_arc = max(2, int(round(90.0 / ARC_STEP_DEG)))
-    plate_poly = [(0.0, 0.0), (FLANGE_END_X, 0.0), (FLANGE_END_X, d_in),
-                  (LID_W - CORNER_R, d_in)]
-    for k in range(n_arc + 1):  # нижний правый угол пластины
-        a = np.radians(-90.0 + 90.0 * k / n_arc)
-        plate_poly.append((LID_W - CORNER_R + r_in * np.cos(a),
-                           CORNER_R + r_in * np.sin(a)))
-    plate_poly.append((LID_W - d_in, LID_H - CORNER_R))
-    for k in range(n_arc + 1):  # верхний правый угол пластины
-        a = np.radians(90.0 * k / n_arc)
-        plate_poly.append((LID_W - CORNER_R + r_in * np.cos(a),
-                           LID_H - CORNER_R + r_in * np.sin(a)))
-    plate_poly += [(LID_W - CORNER_R, LID_H - d_in), (FLANGE_END_X, LID_H - d_in),
-                   (FLANGE_END_X, LID_H), (0.0, LID_H)]
+    # отгиба (x<FLANGE_END_X) пластина доходит до краёв. При d_in>=CORNER_R углы
+    # отступа острые (пересечение отступлённых прямых), иначе — концентричные дуги.
+    if d_in >= CORNER_R:
+        plate_poly = [(0.0, 0.0), (FLANGE_END_X, 0.0), (FLANGE_END_X, d_in),
+                      (LID_W - d_in, d_in), (LID_W - d_in, LID_H - d_in),
+                      (FLANGE_END_X, LID_H - d_in), (FLANGE_END_X, LID_H), (0.0, LID_H)]
+    else:
+        r_in = CORNER_R - d_in
+        n_arc = max(2, int(round(90.0 / ARC_STEP_DEG)))
+        plate_poly = [(0.0, 0.0), (FLANGE_END_X, 0.0), (FLANGE_END_X, d_in),
+                      (LID_W - CORNER_R, d_in)]
+        for k in range(n_arc + 1):  # нижний правый угол пластины
+            a = np.radians(-90.0 + 90.0 * k / n_arc)
+            plate_poly.append((LID_W - CORNER_R + r_in * np.cos(a),
+                               CORNER_R + r_in * np.sin(a)))
+        plate_poly.append((LID_W - d_in, LID_H - CORNER_R))
+        for k in range(n_arc + 1):  # верхний правый угол пластины
+            a = np.radians(90.0 * k / n_arc)
+            plate_poly.append((LID_W - CORNER_R + r_in * np.cos(a),
+                               LID_H - CORNER_R + r_in * np.sin(a)))
+        plate_poly += [(LID_W - CORNER_R, LID_H - d_in), (FLANGE_END_X, LID_H - d_in),
+                       (FLANGE_END_X, LID_H), (0.0, LID_H)]
     body = prism_manifold(plate_poly, EX, EY, EZ, 0.0, PLATE_T)
     # Правый край: сечение в (x, z), s = LID_W - x; вытяжка вдоль Y с запасом.
     right_poly = [(LID_W - s, z) for s, z in prof]
