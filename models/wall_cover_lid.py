@@ -56,8 +56,8 @@ rounded-rect контуру (дуги с шагом ARC_STEP_DEG=1.5°, погр
 (дуга R0.5 к пластине); основная пластина толщиной FLANGE_PLATE_T=2.5 мм с
 верхом z=0 — строго на уровне низа каймы (стена), тыл z=-2.5. Тыльная сторона:
 низ каймы z=0, тыльный скос к тылу ребра (d=8.1), тыл ребра и пластины.
-Под каймой и скосом — пустота. У левых концов верхнего/нижнего отгиба профиль
-обрывается вертикальной торцевой стенкой на x=FLANGE_END_X=14 мм (без fade).
+Под каймой и скосом — пустота. Полосы каймы сверху/снизу идут на всю длину
+до левого торца x=0 (встык с торцом пластины; вертикальной каймы вдоль левого края нет).
 Фактура — по всей лицевой поверхности (кайма, скос, ребро, пластина; гашение
 только у кромки 1.5 мм). Язычка нет. Реализация: CSG на manifold3d —
 центральная пластина-призма (z -2.5..0, отступлена до тыла ребра) + профильные
@@ -114,7 +114,6 @@ SLOPE_RUN = 1.5      # прогон скоса (угол 45°)
 RIB_H = 1.0          # высота вертикального ребра: грань d=RIB_D от z=+1.0 до z=0
 RIB_D = 6.5          # положение ребра от края (лицевая грань)
 FILLET_R = 1.0       # радиусы сопряжений кайма->скос и скос->ребро на лицевом профиле (ребро->пластина R0.5)
-FLANGE_END_X = 14.0  # левый конец каймы/скоса/ребра: вертикальная торцевая стенка на x=14 (без fade)
 FLANGE_GRID_STEP = 0.3    # шаг сетки плиты фактуры варианта flange
 CHAMFER = 1.2        # фаска лицевой стороны (правый/верх/низ), 45°
 LEFT_WEDGE_W = 12.0  # ширина клиновидного схода у левого края
@@ -519,15 +518,10 @@ def _flange_outer_z(px, py):
 
     fw = LID_W - CLEARANCE
     fy0, fy1 = CLEARANCE, LID_H - CLEARANCE
-    # У левых концов верхнего/нижнего отгиба плита фактуры переходит на подъём левее
-    # торцевой стенки тела (x=FLANGE_END_X-0.6..-0.3): иначе её поверхности касаются
-    # стенки почти по касательной и union даёт дубли вершин (не-manifold после STL).
-    # Стенка тела — вертикальная на x=FLANGE_END_X. Для плиты переход — от уровня
-    # пластины (z=0) к профилю каймы/скоса/ребра.
-    end_factor = smoothstep((px - (FLANGE_END_X - 0.6)) / 0.3)
+    # Полосы каймы идут на всю длину до левого торца x=0 — профиль плиты без переходов.
     z_right = face_of(fw - px)
-    z_top = face_of(fy1 - py) * end_factor
-    z_bot = face_of(py - fy0) * end_factor
+    z_top = face_of(fy1 - py)
+    z_bot = face_of(py - fy0)
     return np.maximum(z_right, np.maximum(z_top, z_bot))
 
 
@@ -538,19 +532,17 @@ def build_flange_body():
     prof = _bend_profile_sz()
     d_in = RIB_D + PLATE_T  # тыл ребра: пластина отступлена до него (под скосом/каймой пустота)
     # Центральная пластина: контур flange, отступлённый на d_in от правого/верхнего/нижнего
-    # краёв (под скосом и каймой — пустота); у левых концов верхнего/нижнего отгиба
-    # (x<FLANGE_END_X) пластина доходит до краёв. Правые углы — концентричные R5-d_in.
+    # краёв на всю длину (под скосом и каймой — пустота, в т.ч. у левого края);
+    # полосы каймы сверху/снизу идут до x=0 встык с левым торцом пластины.
     cx_r = fw - CORNER_R
     cy_lo, cy_hi = fy0 + CORNER_R, fy1 - CORNER_R
     if d_in >= CORNER_R:
-        plate_poly = [(0.0, fy0), (FLANGE_END_X, fy0), (FLANGE_END_X, fy0 + d_in),
-                      (fw - d_in, fy0 + d_in), (fw - d_in, fy1 - d_in),
-                      (FLANGE_END_X, fy1 - d_in), (FLANGE_END_X, fy1), (0.0, fy1)]
+        plate_poly = [(0.0, fy0 + d_in), (fw - d_in, fy0 + d_in),
+                      (fw - d_in, fy1 - d_in), (0.0, fy1 - d_in)]
     else:
         r_in = CORNER_R - d_in
         n_arc = max(2, int(round(90.0 / ARC_STEP_DEG)))
-        plate_poly = [(0.0, fy0), (FLANGE_END_X, fy0), (FLANGE_END_X, fy0 + d_in),
-                      (cx_r, fy0 + d_in)]
+        plate_poly = [(0.0, fy0 + d_in), (cx_r, fy0 + d_in)]
         for k in range(n_arc + 1):  # нижний правый угол пластины
             a = np.radians(-90.0 + 90.0 * k / n_arc)
             plate_poly.append((cx_r + r_in * np.cos(a), cy_lo + r_in * np.sin(a)))
@@ -558,8 +550,7 @@ def build_flange_body():
         for k in range(n_arc + 1):  # верхний правый угол пластины
             a = np.radians(90.0 * k / n_arc)
             plate_poly.append((cx_r + r_in * np.cos(a), cy_hi + r_in * np.sin(a)))
-        plate_poly += [(cx_r, fy1 - d_in), (FLANGE_END_X, fy1 - d_in),
-                       (FLANGE_END_X, fy1), (0.0, fy1)]
+        plate_poly += [(cx_r, fy1 - d_in), (0.0, fy1 - d_in)]
     body = prism_manifold(plate_poly, EX, EY, EZ, -FLANGE_PLATE_T, 0.0)
     # Полосы по трём краям с диагональными miter-стыками в правых углах: без miter
     # полосы пересекаются в углах крестом (видимые швы пересекающихся плоскостей снизу).
@@ -575,14 +566,14 @@ def build_flange_body():
     rstrip = rstrip - miter_cutter([(icx, icy_t + ov), (icx, icy_t + 12.0), (icx + 12.0, icy_t + 12.0 + ov)])
     rstrip = rstrip - miter_cutter([(icx, icy_b - ov), (icx, icy_b - 12.0), (icx + 12.0, icy_b - 12.0 - ov)])
     body = body + rstrip
-    # Верхний край: сечение в (y, z), s = fy1 - y; левый конец — стенка на x=FLANGE_END_X.
+    # Верхний край: сечение в (y, z), s = fy1 - y; полоса на всю длину до левого торца x=0.
     top_poly = [(fy1 - s, z) for s, z in prof]
-    tstrip = prism_manifold(top_poly, EY, EZ, EX, FLANGE_END_X, fw + 1.0)
+    tstrip = prism_manifold(top_poly, EY, EZ, EX, 0.0, fw + 1.0)
     tstrip = tstrip - miter_cutter([(icx, icy_t - ov), (icx + 12.0, icy_t - ov), (icx + 12.0, icy_t + 12.0 - ov)])
     body = body + tstrip
-    # Нижний край: сечение в (y, z), s = y - fy0; левый конец — стенка на x=FLANGE_END_X.
+    # Нижний край: сечение в (y, z), s = y - fy0; полоса на всю длину до левого торца x=0.
     bot_poly = [(fy0 + s, z) for s, z in prof]
-    bstrip = prism_manifold(bot_poly, EY, EZ, EX, FLANGE_END_X, fw + 1.0)
+    bstrip = prism_manifold(bot_poly, EY, EZ, EX, 0.0, fw + 1.0)
     bstrip = bstrip - miter_cutter([(icx, icy_b + ov), (icx + 12.0, icy_b + ov), (icx + 12.0, icy_b - 12.0 + ov)])
     body = body + bstrip
     # Обрезка призмой контура flange: углы R5 не вылезают квадратом.
