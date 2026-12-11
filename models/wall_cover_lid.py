@@ -28,35 +28,31 @@ rounded-rect контуру (дуги с шагом ARC_STEP_DEG=1.5°, погр
 вычитанием призм-резов. Фактура — отдельной плитой-сеткой (верх с
 высотами по карте, низ внутри пластины), union с телом.
 
-Фактура штукатурки — настоящие бесшовные displacement-карты с Poly Haven
-(CC0):
-  - Grey Plaster 03 (основная, мягкие бугорки):
-    https://polyhaven.com/a/grey_plaster_03
-    файл: img/grey_plaster_03_disp_2k.jpg
-    https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/grey_plaster_03/grey_plaster_03_disp_2k.jpg
-  - White Stucco 02 (мелкое зерно, 20% в бленде):
-    https://polyhaven.com/a/white_stucco_02
-    файл: img/white_stucco_02_disp_2k.jpg
-    https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/white_stucco_02/white_stucco_02_disp_2k.jpg
-Масштаб: тайл TEXTURE_TILE_MM=180 мм; бугорки основной карты ~15-20 мм,
-зерно второй ~3-4 мм — как на фото пользователя. Кроп 120x165 мм по
-центру тайла. Карта высот: grayscale -> гауссово сглаживание ->
-нормализация по перцентилям 1-99 -> бленд 80/20 -> нормализация ->
-глубина TEXTURE_DEPTH=1.0 мм. Амплитуда гасится у периметра и на фаске.
-Использованная карта высот сохраняется в img/plaster_heightmap.png.
+Фактура штукатурки — по фотографии пользователя с двумя линейками
+(вертикальная слева 0-16 см, горизонтальная внизу 0-16 см), строго 1:1:
+  - калибровка: горизонтальная линейка — 160 миллиметровых меток на
+    x=35..1049 px -> 6.377 px/мм по X; вертикальная — период меток
+    6.360 px/мм по Y (разница 0.3%, кроп режется раздельно по осям);
+  - кроп без линеек: (280,260)-(1045,1309) px = 765x1049 px = 120x165 мм,
+    сохранён в img/plaster_photo_crop.png;
+  - карта высот: grayscale -> лёгкое гауссово сглаживание sigma~0.6 мм ->
+    мягкое выравнивание фона (sigma~25 мм) -> нормализация по перцентилям
+    1-99 -> глубина TEXTURE_DEPTH=1.0 мм. Тёмные трещины = впадины,
+    светлое = бугорки (прямое отображение). Использованная карта высот
+    сохраняется в img/plaster_heightmap.png.
 
-Вариант FLANGE (второй файл, stl/wall_cover_lid_flange.stl): та же база и
-язычок, но по правому/верхнему/нижнему краям полоса ~12 мм изгибается
-вперёд на RIM_RISE=6 мм: плоская площадка RIM_LAND=4 мм у края на высоте
-+6 мм, плавный smoothstep-изгиб на RIM_BEND=7 мм, дальше пластина плоская.
-У левых концов верхнего/нижнего выступа подъём сходит на нет за 14 мм от
-левого края. Фактура — только на плоской центральной части (ноль при
-расстоянии до трёх краёв <13 мм, полная от ~17 мм). Фаски в этом варианте
-нет (выступ её перекрывает). Bbox ~120 x 165 x 13.6 мм.
+Вариант FLANGE (второй файл, stl/wall_cover_lid_flange.stl): лицевая
+плоскость единая и заподлицо со стеной (z=7.6 + фактура до 8.6), контур
+120x165 (правые углы R5, слева клин). Сзади по правому/верхнему/нижнему
+краям отгиб назад вместо язычка: у краёв задняя плоскость z=0 (полоса
+FLANGE_LAND=4 мм), в центре z=6 (тыл пластины), между ними плавный
+smoothstep-переход на прогоне FLANGE_BEND=6 мм (d=4..10 мм от края,
+наклон ~45°). У левых концов верхнего/нижнего отгиба спуск сходит на нет
+за 14 мм от левого края. Реализация: heightfield-solid с шагом 0.5 мм,
+боковые стенки по точному контуру пластины (дуги 1.5°). Bbox 120x165x8.6.
 
-Ориентация экспорта (печать): задняя сторона (язычок) вниз на стол
-(z=0), фактура сверху. Плоский вариант: bbox ~120 x 165 x 8.6 мм
-(6 язычок + 1.6 пластина + 1.0 фактура); вариант flange: ~120 x 165 x 13.6 мм.
+Ориентация экспорта (печать): задняя сторона вниз на стол (z=0),
+фактура сверху. Оба варианта: bbox ~120 x 165 x 8.6 мм.
 
 Запуск (системный python3, нужны numpy, PIL, trimesh, manifold3d, scipy):
     python3 models/wall_cover_lid.py
@@ -85,16 +81,16 @@ TONGUE_W = 3.0       # ширина полосы язычка
 TONGUE_CORNER_R = 5.0                    # внешний контур углов язычка
 TONGUE_CORNER_R_IN = TONGUE_CORNER_R - TONGUE_W   # внутренний контур: R2
 TEXTURE_DEPTH = 1.0  # глубина фактуры штукатурки
-TEXTURE_TILE_MM = 180.0  # размер тайла текстуры в мм (масштаб бугорков)
+# Калибровка фото пользователя (две линейки, см. шапку):
+PX_PER_MM_X = 6.377   # горизонтальная линейка: 160 меток, x=35..1049 px
+PX_PER_MM_Y = 6.360   # вертикальная линейка: период меток (поиск по фазе)
 EDGE_FADE = 4.0      # полоса гашения фактуры у периметра (поверх фаски)
 
-# Вариант FLANGE (изогнутый выступ по правому/верхнему/нижнему краям):
-RIM_W = 12.0         # номинальная ширина полосы выступа от края (площадка+изгиб+запас)
-RIM_RISE = 6.0       # подъём выступа над лицевой плоскостью пластины
-RIM_LAND = 4.0       # ширина плоской площадки у края на высоте RIM_RISE
-RIM_BEND = 7.0       # ширина зоны плавного изгиба (smoothstep)
-RIM_END_FADE_X = 14.0  # подъём сходит на нет у левых концов за 14 мм от левого края
-RIM_INSET = 0.3      # внешняя граница плиты выступа внутри контура пластины
+# Вариант FLANGE (отгиб назад по правому/верхнему/нижнему краям, без язычка):
+FLANGE_LAND = 4.0    # полоса у края на задней плоскости z=0
+FLANGE_BEND = 6.0    # прогон фаски/изгиба (переход z 0->6 на d=4..10 мм)
+FLANGE_END_FADE_X = 14.0  # спуск сходит на нет у левых концов за 14 мм от левого края
+FLANGE_GRID_STEP = 0.5    # шаг сетки heightfield варианта flange
 CHAMFER = 1.2        # фаска лицевой стороны (правый/верх/низ), 45°
 LEFT_WEDGE_W = 12.0  # ширина клиновидного схода у левого края
 WEDGE_TIP_T = 0.8    # толщина пластины на самом левом крае (клин на нет)
@@ -103,13 +99,9 @@ ARC_STEP_DEG = 1.5   # шаг дуг контуров (погрешность х
 
 # Дополнительные параметры:
 TONGUE_END_X = 16.0  # левый конец верхнего/нижнего язычка (от левого края)
-TEXTURE_BLEND_MAIN = 0.8   # вес основной карты (Grey Plaster 03) в бленде
-BLUR_MAIN_MM = 0.8         # сглаживание основной карты
-BLUR_GRAIN_MM = 0.5        # сглаживание зернистой карты
-
-# Исходные displacement-карты (Poly Haven, CC0) в img/:
-TEX_MAIN_PATH = "img/grey_plaster_03_disp_2k.jpg"    # Grey Plaster 03
-TEX_GRAIN_PATH = "img/white_stucco_02_disp_2k.jpg"   # White Stucco 02
+PHOTO_CROP_PATH = "img/plaster_photo_crop.png"  # кроп фото 120x165 мм без линеек
+BLUR_SIGMA_MM = 0.6  # лёгкое гауссово сглаживание карты высот
+BG_SIGMA_MM = 25.0   # масштаб фона для мягкого выравнивания
 
 # Уровни Z в печатной ориентации: язычок вниз на стол.
 Z_BACK = TONGUE_DEPTH              # задняя плоскость пластины (6)
@@ -136,20 +128,8 @@ def smoothstep(t):
 
 
 # ---------------------------------------------------------------------------
-# Карта высот по бесшовным текстурам Poly Haven
+# Карта высот по фото пользователя (кроп 1:1 в img/plaster_photo_crop.png)
 # ---------------------------------------------------------------------------
-def _tile_crop(img, blur_mm):
-    """Кроп 120x165 мм по центру тайла TEXTURE_TILE_MM + гауссово сглаживание."""
-    w, h = img.size
-    px_per_mm = w / TEXTURE_TILE_MM
-    cw = int(round(LID_W * px_per_mm))
-    ch = int(round(LID_H * px_per_mm))
-    x0 = (w - cw) // 2
-    y0 = (h - ch) // 2
-    crop = img.crop((x0, y0, x0 + cw, y0 + ch))
-    if blur_mm > 0:
-        crop = crop.filter(ImageFilter.GaussianBlur(blur_mm * px_per_mm))
-    return crop
 
 
 def _normalize01(arr):
@@ -159,33 +139,36 @@ def _normalize01(arr):
 
 def build_heightmap(root, nx, ny):
     """
-    Карта высот фактуры на сетке (ny, nx): j=0 — нижний край крышки.
-    Возвращает (heightmap01, info).
+    Карта высот фактуры по фото-кропу 1:1: grayscale -> лёгкое гауссово
+    сглаживание (sigma ~0.6 мм) -> мягкое выравнивание фона (вычитание
+    сильно размытой копии, sigma ~25 мм; трещины сохраняются) ->
+    нормализация по перцентилям 1-99. Тёмные трещины = впадины, светлое =
+    бугорки (прямое отображение). Возвращает (heightmap01, info);
+    j=0 — нижний край крышки.
     """
-    paths = {}
-    for key, rel in (("main", TEX_MAIN_PATH), ("grain", TEX_GRAIN_PATH)):
-        p = os.path.join(root, rel)
-        if not os.path.isfile(p):
-            raise FileNotFoundError(f"карта текстуры не найдена: {p}")
-        paths[key] = p
-
-    def grid_of(path, blur_mm):
-        img = Image.open(path).convert("L")
-        crop = _tile_crop(img, blur_mm)
-        crop = crop.resize((nx, ny), Image.LANCZOS)
-        arr = np.asarray(crop, dtype=np.float64)
-        return _normalize01(arr[::-1, :])  # j=0 — низ крышки
-
-    main = grid_of(paths["main"], BLUR_MAIN_MM)
-    grain = grid_of(paths["grain"], BLUR_GRAIN_MM)
-    blend = TEXTURE_BLEND_MAIN * main + (1.0 - TEXTURE_BLEND_MAIN) * grain
-    norm = _normalize01(blend)
-
+    p = os.path.join(root, PHOTO_CROP_PATH)
+    if not os.path.isfile(p):
+        raise FileNotFoundError(f"кроп фото не найден: {p}")
+    img = Image.open(p).convert("L")
+    px_per_mm = 0.5 * (PX_PER_MM_X + PX_PER_MM_Y)
+    smooth = img.filter(ImageFilter.GaussianBlur(BLUR_SIGMA_MM * px_per_mm))
+    down = max(8, int(round(BG_SIGMA_MM * px_per_mm)))
+    bg = (smooth.resize((max(1, smooth.width // down),
+                         max(1, smooth.height // down)), Image.BILINEAR)
+                .resize(smooth.size, Image.BILINEAR))
+    tex = (np.asarray(smooth, dtype=np.float64)
+           - np.asarray(bg, dtype=np.float64))
+    tex_img = Image.fromarray(np.clip(tex + 128.0, 0, 255).astype(np.uint8))
+    tex_img = tex_img.resize((nx, ny), Image.LANCZOS)
+    grid = np.asarray(tex_img, dtype=np.float64) - 128.0
+    grid = grid[::-1, :]  # j=0 — низ крышки
+    norm = _normalize01(grid)
     info = {
-        "tile_mm": TEXTURE_TILE_MM,
-        "main": TEX_MAIN_PATH,
-        "grain": TEX_GRAIN_PATH,
-        "blend_main": TEXTURE_BLEND_MAIN,
+        "px_per_mm_x": PX_PER_MM_X,
+        "px_per_mm_y": PX_PER_MM_Y,
+        "crop": PHOTO_CROP_PATH,
+        "blur_sigma_mm": BLUR_SIGMA_MM,
+        "bg_sigma_mm": BG_SIGMA_MM,
     }
     return norm, info
 
@@ -325,8 +308,8 @@ def build_body(with_chamfer=True):
 # ---------------------------------------------------------------------------
 # Плита фактуры (heightfield-solid, низ внутри пластины)
 # ---------------------------------------------------------------------------
-def build_texture_slab(tex01, flange=False):
-    """Плита с высотами фактуры; возвращает (Manifold, max_height_above_plate)."""
+def build_texture_slab(tex01):
+    """Плита с высотами фактуры (плоский вариант); возвращает (Manifold, max_height_above_plate)."""
     nx = int(round(LID_W / GRID_STEP)) + 1
     ny = int(round(LID_H / GRID_STEP)) + 1
     xs = np.linspace(0.0, LID_W, nx)
@@ -336,15 +319,9 @@ def build_texture_slab(tex01, flange=False):
     d = contour_distance(xs, ys)
     inside = d >= 0.0
     d_ch = chamfer_distance(xs, ys)
-    if flange:
-        # Вариант с выступом: фаски на теле нет; фактура только на плоской
-        # центральной части — ноль при d_ch<13 мм, полная от ~17 мм.
-        base = np.minimum(Z_FRONT, wedge_profile_z(X))
-        fade = smoothstep((d - CHAMFER) / EDGE_FADE) * smoothstep((d_ch - 13.0) / 4.0)
-    else:
-        chamfer_drop = np.clip(CHAMFER - d_ch, 0.0, CHAMFER)
-        base = np.minimum(Z_FRONT - chamfer_drop, wedge_profile_z(X))
-        fade = smoothstep((d - CHAMFER) / EDGE_FADE)
+    chamfer_drop = np.clip(CHAMFER - d_ch, 0.0, CHAMFER)
+    base = np.minimum(Z_FRONT - chamfer_drop, wedge_profile_z(X))
+    fade = smoothstep((d - CHAMFER) / EDGE_FADE)
     # Верх плиты: над пластиной только где фактура; у краёв на 0.1 ниже
     # лицевой плоскости пластины (без копланарных граней при union).
     z_top = base - 0.1 * (1.0 - fade) + tex01 * TEXTURE_DEPTH * fade
@@ -398,7 +375,7 @@ def build_texture_slab(tex01, flange=False):
     return slab, max_above
 
 # ---------------------------------------------------------------------------
-# Плита изогнутого выступа (вариант flange)
+# Вариант flange: отгиб назад (heightfield-solid по точному контуру)
 # ---------------------------------------------------------------------------
 def _sdf_points(P, three_edges=False):
     """SDF контура для произвольных точек P (N,2). three_edges=True — без левого края."""
@@ -415,43 +392,45 @@ def _sdf_points(P, three_edges=False):
     return d
 
 
-def rim_rise(d3, X):
+def flange_back_z(d3, X):
     """
-    Подъём выступа над лицевой плоскостью: площадка RIM_LAND на RIM_RISE,
-    smoothstep-изгиб на RIM_BEND, у левых концов сходит на нет за
-    RIM_END_FADE_X мм от левого края. d3 — расстояние до трёх краёв.
+    Задняя поверхность отгиба: у краёв (d3<=FLANGE_LAND) z=0, в центре
+    z=Z_BACK, между ними smoothstep-переход на прогоне FLANGE_BEND.
+    У левых концов верхнего/нижнего отгиба спуск сходит на нет за
+    FLANGE_END_FADE_X мм от левого края. d3 — расстояние до трёх краёв.
     """
-    rise = RIM_RISE * (1.0 - smoothstep((d3 - RIM_LAND) / RIM_BEND))
-    return rise * smoothstep(X / RIM_END_FADE_X)
+    drop = Z_BACK * (1.0 - smoothstep((d3 - FLANGE_LAND) / FLANGE_BEND))
+    return Z_BACK - drop * smoothstep(X / FLANGE_END_FADE_X)
 
 
-def build_rim_slab():
+def build_flange_solid(tex01):
     """
-    Плита выступа: верх — функция подъёма, низ утоплен в пластину на 0.5 мм.
-    Внешняя граница — точный контур пластины, уменьшенный на RIM_INSET
-    (дуги 1.5°), триангуляция Делоне по сетке + граничным точкам.
+    Вариант flange: heightfield-solid с шагом FLANGE_GRID_STEP.
+    Верх — лицевая плоскость с фактурой (без фаски), низ — профиль отгиба.
+    Боковые стенки по точному контуру пластины: триангуляция Делоне по
+    сетке + граничным точкам контура (дуги 1.5°), граничные вершины на контуре.
+    Возвращает (trimesh, max_height_above_plate).
     """
-    inset = RIM_INSET
-    bpoly = rounded_rect_right_corners(inset, LID_W - inset, inset,
-                                       LID_H - inset, CORNER_R - inset)
+    step = FLANGE_GRID_STEP
+    nx = int(round(LID_W / step)) + 1
+    ny = int(round(LID_H / step)) + 1
+    xs = np.linspace(0.0, LID_W, nx)
+    ys = np.linspace(0.0, LID_H, ny)
+    X, Y = np.meshgrid(xs, ys)
+    dgrid = contour_distance(xs, ys)
+    gpts = np.column_stack([X[dgrid >= 0.0], Y[dgrid >= 0.0]])
+
+    bpoly = rounded_rect_right_corners(0.0, LID_W, 0.0, LID_H, CORNER_R)
     bpts = []
     nb = len(bpoly)
     for k in range(nb):
         p = np.array(bpoly[k], dtype=np.float64)
         q = np.array(bpoly[(k + 1) % nb], dtype=np.float64)
         seg = float(np.hypot(*(q - p)))
-        m = max(1, int(np.ceil(seg / 1.0)))
+        m = max(1, int(np.ceil(seg / 0.75)))
         for i in range(m):
             bpts.append(p + (q - p) * (i / m))
     bpts = np.array(bpts)
-
-    nx = int(round(LID_W / GRID_STEP)) + 1
-    ny = int(round(LID_H / GRID_STEP)) + 1
-    xs = np.linspace(0.0, LID_W, nx)
-    ys = np.linspace(0.0, LID_H, ny)
-    X, Y = np.meshgrid(xs, ys)
-    dgrid = contour_distance(xs, ys)
-    gpts = np.column_stack([X[dgrid >= inset], Y[dgrid >= inset]])
 
     pts = np.vstack([gpts, bpts])
     _, idx = np.unique(np.round(pts, 4), axis=0, return_index=True)
@@ -464,14 +443,29 @@ def build_rim_slab():
     flip = area2 < 0
     simp[flip] = simp[flip][:, [0, 2, 1]]
     cent = pts[simp].mean(axis=1)
-    keep = (_sdf_points(cent) >= inset - 0.05) & (np.abs(area2) > 1e-9)
+    keep = (_sdf_points(cent) >= -0.05) & (np.abs(area2) > 1e-9)
     simp = simp[keep]
 
+    def sample_tex(px, py):
+        """Билинейный сэмпл карты высот tex01 (сетка GRID_STEP) в точке (px,py) мм."""
+        fx = np.clip(px / LID_W * (tex01.shape[1] - 1), 0, tex01.shape[1] - 1)
+        fy = np.clip(py / LID_H * (tex01.shape[0] - 1), 0, tex01.shape[0] - 1)
+        ix = np.floor(fx).astype(int)
+        iy = np.floor(fy).astype(int)
+        ix1 = np.minimum(ix + 1, tex01.shape[1] - 1)
+        iy1 = np.minimum(iy + 1, tex01.shape[0] - 1)
+        tx = fx - ix
+        ty = fy - iy
+        return ((tex01[iy, ix] * (1 - tx) + tex01[iy, ix1] * tx) * (1 - ty)
+                + (tex01[iy1, ix] * (1 - tx) + tex01[iy1, ix1] * tx) * ty)
+
+    d_all = _sdf_points(pts)
     d3 = _sdf_points(pts, three_edges=True)
     base = np.minimum(Z_FRONT, wedge_profile_z(pts[:, 0]))
-    rise = rim_rise(d3, pts[:, 0])
-    z_top = base + rise - 0.1 * (1.0 - rise / RIM_RISE)
-    z_bot = np.maximum(base - 0.5, Z_BACK + 0.15)
+    fade = smoothstep((d_all - CHAMFER) / EDGE_FADE)
+    z_top = base + sample_tex(pts[:, 0], pts[:, 1]) * TEXTURE_DEPTH * fade
+    z_bot = flange_back_z(d3, pts[:, 0])
+    max_above = float(np.max(z_top - base))
 
     npts = len(pts)
     verts = np.vstack([np.column_stack([pts, z_top]),
@@ -494,21 +488,22 @@ def build_rim_slab():
     tm = trimesh.Trimesh(vertices=verts, faces=np.array(faces), process=False)
     if tm.volume < 0:
         tm.invert()
-    return Manifold(Mesh(vert_properties=tm.vertices.astype(np.float32),
-                         tri_verts=tm.faces.astype(np.uint32)))
+    return tm, max_above
 
 
 def build_solid(root, flange=False):
-    """Тело + плита фактуры (+ плита выступа) через union. Возвращает (trimesh, tex01, info)."""
+    """Плоский вариант: CSG-тело + плита фактуры. Flange: heightfield с отгибом назад."""
     nx = int(round(LID_W / GRID_STEP)) + 1
     ny = int(round(LID_H / GRID_STEP)) + 1
     tex01, info = build_heightmap(root, nx, ny)
-    body = build_body(with_chamfer=not flange)
-    slab, max_above = build_texture_slab(tex01, flange=flange)
+    if flange:
+        tm, max_above = build_flange_solid(tex01)
+        info["max_texture_above_plate"] = max_above
+        return tm, tex01, info
+    body = build_body(with_chamfer=True)
+    slab, max_above = build_texture_slab(tex01)
     info["max_texture_above_plate"] = max_above
     result = body + slab
-    if flange:
-        result = result + build_rim_slab()
     mesh = result.to_mesh()
     tm = trimesh.Trimesh(vertices=np.asarray(mesh.vert_properties)[:, :3],
                          faces=np.asarray(mesh.tri_verts), process=False)
@@ -531,7 +526,7 @@ def main():
         mesh.export(stl_path, file_type="stl")
         check = trimesh.load(stl_path, process=True)
         ext = check.extents
-        label = "flange (изогнутый выступ)" if flange else "плоская"
+        label = "flange (отгиб назад, без язычка)" if flange else "плоская"
         print(f"[{label}] STL: bbox {ext[0]:.2f} x {ext[1]:.2f} x {ext[2]:.2f} мм, "
               f"watertight={check.is_watertight}, объём={check.volume:.1f} мм^3, "
               f"треугольников={len(check.faces)}, "
@@ -543,10 +538,9 @@ def main():
     hm_img = Image.fromarray((tex01[::-1, :] * 255.0).round().astype(np.uint8), mode="L")
     hm_img.save(hm_path)
 
-    print(f"текстура: Poly Haven CC0, тайл {info['tile_mm']:.0f} мм "
-          f"(бугорки ~15-20 мм), бленд main={info['blend_main']}")
-    print(f"  main: {info['main']}")
-    print(f"  grain: {info['grain']}")
+    print(f"текстура: фото пользователя 1:1, калибровка "
+          f"{info['px_per_mm_x']:.3f} px/мм по X, {info['px_per_mm_y']:.3f} по Y, "
+          f"кроп {info['crop']}")
     print(f"фактура: глубина {TEXTURE_DEPTH} мм, макс. высота над пластиной "
           f"{info['max_texture_above_plate']:.3f} мм")
     print(f"wrote {hm_path}")
