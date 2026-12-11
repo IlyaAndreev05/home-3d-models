@@ -38,17 +38,18 @@ import Mesh
 LEG_D = 55.0        # диаметр круглой ножки стола
 PAD_W = 35.0        # ширина плоской грани (X)
 PAD_H = 20.0        # высота детали вдоль ножки (Z)
-WALL_FRONT = 12.0   # толщина от поверхности ножки до плоской грани в центре
+WALL_FRONT = 3.0     # толщина от поверхности ножки до плоской грани в центре (минимальная высота)
 GROOVE_W = 5.0      # ширина паза под стяжку вдоль Z
-GROOVE_D = 3.0      # глубина паза от наружных поверхностей
+GROOVE_D = 1.5      # глубина паза от наружных поверхностей
 CLEARANCE = 0.4     # радиальный зазор на посадку/печать
-CHAMFER = 1.0       # фаска на рёбрах передней грани
+FILLET_LONG = 2.0   # скругление продольных рёбер передней грани (передняя грань -> боковые торцы)
+FILLET_CROSS = 1.5  # скругление верхнего/нижнего рёбер передней грани (передняя грань -> торцы Z)
 GAP_X2 = 10.0       # зазор между деталями в x2-варианте
 MESH_TOL = 0.05     # линейная девиация тесселяции для STL
 
 R_LEG = LEG_D / 2.0                 # 27.5
 R_BACK = R_LEG + CLEARANCE          # 27.9 — радиус вогнутой поверхности
-Y_FRONT = R_BACK + WALL_FRONT       # 39.9 — плоскость передней грани от оси ножки
+Y_FRONT = R_BACK + WALL_FRONT       # 30.9 — плоскость передней грани от оси ножки
 X_HALF = PAD_W / 2.0                # 17.5
 
 
@@ -65,7 +66,7 @@ def project_root():
 
 def build_pad():
     """Тело детали в координатах использования (X/Y/Z как в шапке)."""
-    # Базовый блок: X -17.5..17.5, Y 0..39.9, Z 0..20
+    # Базовый блок: X -17.5..17.5, Y 0..30.9, Z 0..20
     body = Part.makeBox(PAD_W, Y_FRONT, PAD_H, FreeCAD.Vector(-X_HALF, 0, 0))
 
     # Вогнутая задняя поверхность: вычитаем цилиндр ножки (ось Z в начале координат)
@@ -73,22 +74,48 @@ def build_pad():
                             FreeCAD.Vector(0, 0, 1))
     body = body.cut(leg)
 
-    # Фаска 1 мм на рёбрах передней грани (плоскость Y = Y_FRONT).
+    # Скругление рёбер передней грани (плоскость Y = Y_FRONT).
+    # Продольные рёбра (передняя грань -> боковые торцы, вдоль Z): R2.
+    # Верхнее/нижнее рёбра (передняя грань -> торцы Z): R1.5.
     # Делаем до паза: передняя грань ещё цельный прямоугольник 35x20.
-    front_edges = []
-    for edge in body.Edges:
-        c = edge.CenterOfMass
-        if abs(c.y - Y_FRONT) < 1e-6:
-            front_edges.append(edge)
-    if front_edges:
-        body = body.makeChamfer(CHAMFER, front_edges)
+    # Если OCC не тянет радиус — уменьшаем ступенями до первого рабочего.
+    def _front_edge_groups(shape):
+        long_edges, cross_edges = [], []
+        for edge in shape.Edges:
+            c = edge.CenterOfMass
+            if abs(c.y - Y_FRONT) > 1e-6:
+                continue
+            bb = edge.BoundBox
+            if bb.ZLength > bb.XLength:
+                long_edges.append(edge)
+            else:
+                cross_edges.append(edge)
+        return long_edges, cross_edges
 
-    # Паз под кабельную стяжку: полоса по середине высоты (Z), глубина 3 мм
+    def _try_fillet(shape, edges, radii):
+        for r in radii:
+            try:
+                out = shape.makeFillet(r, edges)
+            except Exception:
+                continue
+            if out.isValid() and out.isClosed():
+                return out, r
+        return shape, 0.0
+
+    long_edges, _ = _front_edge_groups(body)
+    body, r_long = _try_fillet(body, long_edges, [FILLET_LONG, 1.5, 1.0])
+    _, cross_edges = _front_edge_groups(body)
+    body, r_cross = _try_fillet(body, cross_edges,
+                                [FILLET_CROSS, 1.2, 1.0, 0.8])
+    print("fillet radii applied: longitudinal=%.2f cross=%.2f"
+          % (r_long, r_cross))
+
+    # Паз под кабельную стяжку: полоса по середине высоты (Z), глубина 1.5 мм
     # от передней грани и обоих боковых торцов. Стяжка ляжет в паз и
     # обхватит ножку; со стороны ножки паз не нужен (там сама ножка).
     z0 = (PAD_H - GROOVE_W) / 2.0   # 7.5
-    y_groove = Y_FRONT - GROOVE_D   # 36.9 — дно паза на передней грани
-    x_groove = X_HALF - GROOVE_D    # 14.5 — дно паза на боковых торцах
+    y_groove = Y_FRONT - GROOVE_D   # 29.4 — дно паза на передней грани
+    x_groove = X_HALF - GROOVE_D    # 16.0 — дно паза на боковых торцах
     over = 5.0  # запас за пределами детали, чтобы рез был чистым
 
     cut_front = Part.makeBox(PAD_W + 2 * over, GROOVE_D + over, GROOVE_W,
