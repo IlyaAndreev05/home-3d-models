@@ -62,9 +62,9 @@ CLEARANCE=0.5 мм справа/сверху/снизу от номинальн�
 Фактура — по всей лицевой поверхности (кайма, изгиб, скос, пластина; гашение
 только у кромки 1.5 мм). Язычка нет. Реализация: CSG на manifold3d —
 центральная пластина-призма (z -2.5..0, отступлена до стыка скоса с пластиной)
-+ профильные полосы по трём краям с диагональными miter-стыками (у внутреннего
-угла — дуга R3) в правых углах, всё обрезанное пересечением с призмой контура
-с зазором; плита фактуры шагом 0.3 мм утоплена в лист на 0.8 мм.
++ полосы скоса по трём краям без miter-резаков (стык в углах заподлицо по диагонали)
++ рамка каймы (призма z 0..2.5 с внутренним контуром R3 в углах), всё обрезанное
+пересечением с призмой контура с зазором; плита фактуры шагом 0.3 мм утоплена в лист на 0.8 мм.
 Bbox 119.5x164x~6.5.
 
 Ориентация экспорта (печать): задняя сторона вниз на стол (z=0),
@@ -497,7 +497,7 @@ def _bend_profile_sz():
 def _flange_outer_z(px, py):
     """Высота лицевой поверхности без фактуры (верхняя огибающая профиля равномерного листа):
     кайма +2.5, изгиб R3.5, скос 45°, сопряжение R0.5, пластина z=0. В зоне среза
-    внутреннего угла каймы R3 (только полоса каймы) плита идёт по полке среза z=0."""
+    внутреннего угла каймы R3 плита идёт по рамке каймы и огибающей скоса без полок."""
     th = np.radians(45.0)
     t = FLANGE_PLATE_T
     a, r1, r2 = RIM_W, BEND_R, BEND2_R
@@ -528,22 +528,14 @@ def _flange_outer_z(px, py):
     z_top = face_of(fy1 - py)
     z_bot = face_of(py - fy0)
     outer = np.maximum(z_right, np.maximum(z_top, z_bot))
-    # Зона среза внутреннего угла каймы R3 (квадрат у угла минус диск): тело там срезано
-    # только по полосе каймы (z 0..2.5), полка среза на z=0 — плита идёт по полке
-    # (низ плиты outer-0.8 = 0), целиком ниже верха каймы; над скосом плита как раньше.
-    R3 = INNER_CORNER_R
-    cox, coy_t, coy_b = fw - RIM_W, fy1 - RIM_W, fy0 + RIM_W
-    in_tr = ((px >= cox - R3) & (px <= cox) & (py >= coy_t - R3) & (py <= coy_t)
-             & (np.hypot(px - (cox - R3), py - (coy_t - R3)) > R3))
-    in_br = ((px >= cox - R3) & (px <= cox) & (py >= coy_b) & (py <= coy_b + R3)
-             & (np.hypot(px - (cox - R3), py - (coy_b + R3)) > R3))
-    outer = np.where(in_tr, 0.8, outer)
-    outer = np.where(in_br, 0.8, outer)
+    # Угол: над каймой плита идёт по рамке (верх 2.5), над скосом — по miter-огибающей
+    # полос; полки в зоне угла нет (тело там — рамка + полосы без срезов).
     return outer
 
 
 def build_flange_body():
-    """Тело flange CSG: центральная пластина + профильные полосы по трём краям с miter-стыками, обрезанные контуром с зазором."""
+    """Тело flange CSG: центральная пластина + полосы скоса без miter-резаков (стык заподлицо
+    по диагонали) + рамка каймы с внутренним контуром R3, обрезанные контуром с зазором."""
     fw = LID_W - CLEARANCE
     fy0, fy1 = CLEARANCE, LID_H - CLEARANCE
     prof = _bend_profile_sz()
@@ -569,54 +561,42 @@ def build_flange_body():
             plate_poly.append((cx_r + r_in * np.cos(a), cy_hi + r_in * np.sin(a)))
         plate_poly += [(cx_r, fy1 - d_in), (0.0, fy1 - d_in)]
     body = prism_manifold(plate_poly, EX, EY, EZ, -FLANGE_PLATE_T, 0.0)
-    # Полосы по трём краям с диагональными miter-стыками в правых углах: без miter
-    # полосы пересекаются в углах крестом (видимые швы пересекающихся плоскостей снизу).
-    # Диагональ — от внутреннего угла (fw-d_in, fy1-d_in) под 45° через середину дуги R5;
-    # полосы перекрываются на ~1 мм вдоль диагонали (стык встык даёт дубли вершин в union).
-    # Внутренний угол каймы R3 срезается ниже одним цилиндрическим резцом по объединённому
-    # телу (дуги в резцах полос дали бы совпадающие цилиндрические грани в union).
-    def miter_cutter(poly):
-        return prism_manifold(poly, EX, EY, EZ, -FLANGE_PLATE_T - 1.0, RIM_T + 2.0)
-
-    ov = 0.7  # перекрытие полос вдоль диагонали (по осям; перпендикулярно ~1.0 мм)
-    icx, icy_t, icy_b = fw - d_in, fy1 - d_in, fy0 + d_in
+    # Полосы скоса/пластины: профиль от s=4.5 (плоская кайма s<5 — рамка ниже, с перекрытием
+    # 0.5 мм в неё; тыл полосы на s=4.5 приподнят до z=0.3 — без совпадающих граней с рамкой).
+    # Полосы НЕ режутся miter-резаками: в углах пересекаются, тыльные и лицевые поверхности
+    # сходятся заподлицо по диагонали (огибающие min/max), торцов полос наружу нет.
+    prof_s = [(4.5, 0.3), (4.5, RIM_T)] + [p for p in prof if p[0] >= RIM_W - 1e-9] + [(4.5, 0.3)]
+    right_poly = [(fw - s, z) for s, z in prof_s]
+    body = body + prism_manifold(right_poly, EX, EZ, EY, fy0 - 1.0, fy1 + 1.0)
+    # Верхний край: сечение в (y, z), s = fy1 - y; полоса на всю длину до левого торца x=0.
+    top_poly = [(fy1 - s, z) for s, z in prof_s]
+    body = body + prism_manifold(top_poly, EY, EZ, EX, 0.0, fw + 1.0)
+    # Нижний край: сечение в (y, z), s = y - fy0; полоса на всю длину до левого торца x=0.
+    bot_poly = [(fy0 + s, z) for s, z in prof_s]
+    body = body + prism_manifold(bot_poly, EY, EZ, EX, 0.0, fw + 1.0)
+    # Рамка каймы: призма z=0..RIM_T по контуру минус внутренний контур (отступ RIM_W,
+    # внутренние углы скруглены R3 в плане). Внутренняя граница каймы — вертикальная
+    # цилиндрическая поверхность дуги от z=0 до z=2.5; ниже неё сразу поверхность скоса.
     R3 = INNER_CORNER_R
     cox, coy_t, coy_b = fw - RIM_W, fy1 - RIM_W, fy0 + RIM_W
     Of_t = (cox - R3, coy_t - R3)   # центр дуги R3 верхнего правого угла (на диагонали)
     Of_b = (cox - R3, coy_b + R3)   # центр дуги R3 нижнего правого угла
 
-    def _arc_pts(oc, a1_deg, a2_deg, n=8):
+    def _arc_pts(oc, a1_deg, a2_deg, n=12):
         return [(oc[0] + R3 * float(np.cos(np.radians(a1_deg + (a2_deg - a1_deg) * k / n))),
                  oc[1] + R3 * float(np.sin(np.radians(a1_deg + (a2_deg - a1_deg) * k / n))))
                 for k in range(1, n + 1)]
 
-    right_poly = [(fw - s, z) for s, z in prof]
-    rstrip = prism_manifold(right_poly, EX, EZ, EY, fy0 - 1.0, fy1 + 1.0)
-    rstrip = rstrip - miter_cutter([(icx, icy_t + ov), (icx, icy_t + 12.0), (icx + 12.0, icy_t + 12.0 + ov)])
-    rstrip = rstrip - miter_cutter([(icx, icy_b - ov), (icx, icy_b - 12.0), (icx + 12.0, icy_b - 12.0 - ov)])
-    body = body + rstrip
-    # Верхний край: сечение в (y, z), s = fy1 - y; полоса на всю длину до левого торца x=0.
-    top_poly = [(fy1 - s, z) for s, z in prof]
-    tstrip = prism_manifold(top_poly, EY, EZ, EX, 0.0, fw + 1.0)
-    tstrip = tstrip - miter_cutter([(icx, icy_t - ov), (icx + 12.0, icy_t - ov), (icx + 12.0, icy_t + 12.0 - ov)])
-    body = body + tstrip
-    # Нижний край: сечение в (y, z), s = y - fy0; полоса на всю длину до левого торца x=0.
-    bot_poly = [(fy0 + s, z) for s, z in prof]
-    bstrip = prism_manifold(bot_poly, EY, EZ, EX, 0.0, fw + 1.0)
-    bstrip = bstrip - miter_cutter([(icx, icy_b + ov), (icx + 12.0, icy_b + ov), (icx + 12.0, icy_b - 12.0 + ov)])
-    body = body + bstrip
-    # Обрезка призмой контура flange: углы R5 не вылезают квадратом.
     contour_poly = rounded_rect_right_corners(0.0, fw, fy0, fy1, CORNER_R)
+    inner_poly = ([(0.0, coy_b), (cox - R3, coy_b)] + _arc_pts(Of_b, -90.0, 0.0)
+                  + [(cox, coy_t - R3)] + _arc_pts(Of_t, 0.0, 90.0)
+                  + [(cox - R3, coy_t), (0.0, coy_t)])
+    frame = (prism_manifold(contour_poly, EX, EY, EZ, 0.0, RIM_T)
+             - prism_manifold(inner_poly, EX, EY, EZ, -1.0, RIM_T + 1.0))
+    body = body + frame
+    # Обрезка призмой контура flange: углы R5 не вылезают квадратом.
     clip = prism_manifold(contour_poly, EX, EY, EZ, -FLANGE_PLATE_T - 1.0, RIM_T + 2.0)
-    body = body ^ clip
-    # Срез острого внутреннего угла каймы R3 — ТОЛЬКО по полосе каймы (z 0..RIM_T):
-    # квадрат у угла минус диск R3 (центр на диагонали). Ниже z=0 (скос/тыл) тело не режется:
-    # лицевая поверхность скоса в углу целая, полости под скосом срез не открывает.
-    cut_tr = [(cox, coy_t - R3), (cox, coy_t), (cox - R3, coy_t)] + _arc_pts(Of_t, 90.0, 0.0)
-    body = body - prism_manifold(cut_tr, EX, EY, EZ, 0.0, RIM_T)
-    cut_br = [(cox - R3, coy_b), (cox, coy_b), (cox, coy_b + R3)] + _arc_pts(Of_b, 0.0, -90.0)
-    body = body - prism_manifold(cut_br, EX, EY, EZ, 0.0, RIM_T)
-    return body
+    return body ^ clip
 
 
 def build_flange_solid(tex01):
