@@ -68,10 +68,16 @@ ax.plot(cont[:, 0], cont[:, 1], color="black", lw=1.6)
 inner = [(0.0, FY0 + g.RIM_W), (FW - g.RIM_W, FY0 + g.RIM_W),
          (FW - g.RIM_W, FY1 - g.RIM_W), (0.0, FY1 - g.RIM_W)]
 ax.plot(*zip(*inner), color="black", lw=1.1)
-# ребро (пунктир) при d=6.5, на всю длину
-ax.plot([FW - g.RIB_D, FW - g.RIB_D], [FY0 + g.RIB_D, FY1 - g.RIB_D], ls=(0, (3, 2)), lw=0.9, color="0.35")
-ax.plot([0.0, FW - g.RIB_D], [FY1 - g.RIB_D, FY1 - g.RIB_D], ls=(0, (3, 2)), lw=0.9, color="0.35")
-ax.plot([0.0, FW - g.RIB_D], [FY0 + g.RIB_D, FY0 + g.RIB_D], ls=(0, (3, 2)), lw=0.9, color="0.35")
+# стык скоса с пластиной (пунктир) при d=9.16, на всю длину; дуги внутреннего угла R3
+SP = float(g._flange_junction_s())
+ax.plot([FW - SP, FW - SP], [FY0 + SP, FY1 - SP], ls=(0, (3, 2)), lw=0.9, color="0.35")
+ax.plot([0.0, FW - SP], [FY1 - SP, FY1 - SP], ls=(0, (3, 2)), lw=0.9, color="0.35")
+ax.plot([0.0, FW - SP], [FY0 + SP, FY0 + SP], ls=(0, (3, 2)), lw=0.9, color="0.35")
+for (ocx, ocy, a1, a2) in [(FW - g.RIM_W - 3, FY1 - g.RIM_W - 3, 0, 90),
+                           (FW - g.RIM_W - 3, FY0 + g.RIM_W + 3, -90, 0)]:
+    aa = np.radians(np.linspace(a1, a2, 25))
+    ax.plot(ocx + 3 * np.cos(aa), ocy + 3 * np.sin(aa), color="black", lw=1.1)
+ax.text(FW - g.RIM_W - 6.5, FY1 - g.RIM_W - 6.5, "R3", fontsize=9, va="center", ha="center")
 # линия разреза А-А по правому краю на средней высоте
 ax.plot([92, 126], [82.5, 82.5], ls="-.", lw=1.0, color="tab:red")
 ax.annotate("", xy=(126, 82.5), xytext=(122, 82.5),
@@ -112,10 +118,8 @@ ax2.set_aspect("equal")
 ax2.axis("off")
 SC = 6.0  # масштаб разреза
 prof = np.array(g._bend_profile_sz(), dtype=float)
-# для чертежа пластина продолжена до s=14 (в модели полоса обрезана по тылу ребра, пластину достраивает призма)
-prof_draw = prof.copy()
-prof_draw[np.isclose(prof_draw[:, 0], g.RIB_D + g.PLATE_T), 0] = 14.0
-prof_s = prof_draw * SC
+# профиль полосы уже обрезан при s=14 внутри призмы пластины — для чертежа как есть
+prof_s = prof * SC
 ax2.set_xlim(-16, 102)
 ax2.set_ylim(-30, 34)
 ax2.add_patch(MplPolygon(prof_s, closed=True, facecolor="tab:blue", alpha=0.13,
@@ -139,23 +143,26 @@ def dim_v2(z1, z2, x, text, dx=1.6, fs=10):
     ax2.text(x * SC - dx, (z1 + z2) / 2 * SC, text, ha="right", va="center", fontsize=fs, rotation=90)
 
 
-dim_h2(0, g.RIM_W, (g.RIM_T + 1.7) * SC, "5")                    # ширина каймы
+_th = np.radians(45.0)
+_c1s = g.RIM_W + g.BEND_R * np.tan(_th / 2.0)          # виртуальный угол кайма/скос (6.45)
+_c2s = _c1s + g.RIM_T / np.tan(_th)                    # виртуальный угол скос/пластина (8.95)
+_sp = float(g._flange_junction_s())                    # стык с пластиной (9.16)
+dim_h2(0, g.RIM_W, (g.RIM_T + 1.7) * SC, "5")                    # ширина плоской каймы
 dim_v2(0, g.RIM_T, -1.6, "2,5")                                  # толщина каймы
-dim_h2(g.RIM_W, g.RIB_D, -3.4 * SC, "1,5")                       # прогон скоса (под профилем)
-dim_v2(g.RIM_T - g.SLOPE_DROP, g.RIM_T, g.RIB_D + 1.6, "1,5")    # перепад скоса
-dim_v2(0, g.RIM_T - g.SLOPE_DROP, g.RIB_D + 3.4, "1,0")          # высота ребра (отдельная колонка)
-dim_h2(0, g.RIB_D, -4.6 * SC, "6,5")                             # положение ребра от края
+dim_h2(_c1s, _c2s, -3.4 * SC, "2,5")                             # прогон скоса (между виртуальными углами)
+dim_v2(0, g.RIM_T, _c2s + 1.6, "2,5")                            # перепад скоса
+dim_h2(0, _sp, -4.6 * SC, "9,16")                                # стык скоса с пластиной от края
 dim_v2(-g.FLANGE_PLATE_T, 0, 12.5, "2,5")                        # толщина пластины
-# угол 45° у вершины скоса (виртуальный угол (5,2.5))
-ax2.annotate("", xy=(5 * SC + 7, 2.5 * SC - 7), xytext=(5 * SC + 7, 2.5 * SC),
+# угол 45° у виртуального угла кайма/скос
+ax2.annotate("", xy=(_c1s * SC + 7, 2.5 * SC - 7), xytext=(_c1s * SC + 7, 2.5 * SC),
              arrowprops=dict(arrowstyle="-", lw=0.8))
-ax2.text(5 * SC + 9, 2.5 * SC + 1.5, "45°", fontsize=11)
-# выноски радиусов
-ax2.annotate("R1,0", xy=(4.97 * SC, 2.42 * SC), xytext=(0.4 * SC, 4.9 * SC), fontsize=10,
+ax2.text(_c1s * SC + 9, 2.5 * SC + 1.5, "45°", fontsize=11)
+# выноски: радиус изгиба, толщина листа по нормали, радиус сопряжения с пластиной
+ax2.annotate("R3,5", xy=(6.34 * SC, 2.24 * SC), xytext=(0.4 * SC, 4.9 * SC), fontsize=10,
              arrowprops=dict(arrowstyle="->", lw=0.9))
-ax2.annotate("R1,0", xy=(6.42 * SC, 0.97 * SC), xytext=(10.5 * SC, 3.6 * SC), fontsize=10,
+ax2.annotate("лист 2,5 по нормали", xy=(8.14 * SC, 0.81 * SC), xytext=(11.0 * SC, 3.6 * SC), fontsize=10,
              arrowprops=dict(arrowstyle="->", lw=0.9))
-ax2.annotate("R0,5", xy=(6.35 * SC, 0.15 * SC), xytext=(10.5 * SC, -2.4 * SC), fontsize=10,
+ax2.annotate("R0,5", xy=(8.97 * SC, 0.04 * SC), xytext=(10.5 * SC, -2.4 * SC), fontsize=10,
              arrowprops=dict(arrowstyle="->", lw=0.9))
 ax2.set_title("Разрез А–А по правому краю (увеличено ×6)", fontsize=13, fontweight="bold", pad=6)
 
@@ -167,9 +174,9 @@ fig.text(0.035, 0.925, "Чертёж по фактической геометр�
 notes = (
     "Примечания:\n"
     "1. Контур 119,5×164 — зазор 0,5 к дырке 120×165 (пунктир); левый край x=0.\n"
-    "2. Правые углы R5, левые прямые. Кайма по трём сторонам до левого торца x=0.\n"
-    "3. Профиль: кайма 5×2,5 → скос 45° (1,5/1,5, R1,0) → ребро d=6,5 h=1,0 (R0,5)\n"
-    "   → пластина 2,5, верх на уровне низа каймы (z=0), тыл −2,5. Под каймой пустота.\n"
+    "2. Правые углы R5, левые прямые. Кайма до левого торца x=0; внутренний угол R3.\n"
+    "3. Лист равномерный 2,5 по нормали: кайма 5×2,5 → изгиб R3,5 (внутр. R1,0) → скос 45°\n"
+    "   → сопряжение R0,5 → пластина 2,5 (верх z=0, тыл −2,5). Под каймой/скосом пустота.\n"
     "4. Фактура по всей лицевой поверхности, глубина 1,5 мм; на разрезе не показана.\n"
     "5. Печать: фактурой вверх, тылом вниз на стол, без поддержек.\n"
     "6. Плоский вариант — wall_cover_lid.stl (120×165×8,13, язычок, зазор 0,5)."
