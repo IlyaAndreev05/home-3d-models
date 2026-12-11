@@ -61,8 +61,8 @@ rounded-rect контуру (дуги с шагом ARC_STEP_DEG=1.5°, погр
 Фактура — по всей лицевой поверхности (кайма, скос, ребро, пластина; гашение
 только у кромки 1.5 мм). Язычка нет. Реализация: CSG на manifold3d —
 центральная пластина-призма (z -2.5..0, отступлена до тыла ребра) + профильные
-полосы по трём краям + рамка каймы, всё обрезанное пересечением с призмой
-контура с зазором; плита фактуры шагом 0.3 мм утоплена в лист на 0.8 мм.
+полосы по трём краям с диагональными miter-стыками в правых углах, всё
+обрезанное пересечением с призмой контура с зазором; плита фактуры шагом 0.3 мм утоплена в лист на 0.8 мм.
 Bbox 119.5x164x~6.5.
 
 Ориентация экспорта (печать): задняя сторона вниз на стол (z=0),
@@ -532,7 +532,7 @@ def _flange_outer_z(px, py):
 
 
 def build_flange_body():
-    """Тело flange CSG: центральная пластина + полосы скоса по трём краям + рамка каймы, обрезанные контуром с зазором."""
+    """Тело flange CSG: центральная пластина + профильные полосы по трём краям с miter-стыками, обрезанные контуром с зазором."""
     fw = LID_W - CLEARANCE
     fy0, fy1 = CLEARANCE, LID_H - CLEARANCE
     prof = _bend_profile_sz()
@@ -561,27 +561,30 @@ def build_flange_body():
         plate_poly += [(cx_r, fy1 - d_in), (FLANGE_END_X, fy1 - d_in),
                        (FLANGE_END_X, fy1), (0.0, fy1)]
     body = prism_manifold(plate_poly, EX, EY, EZ, -FLANGE_PLATE_T, 0.0)
-    # Правый край: сечение в (x, z), s = fw - x; вытяжка вдоль Y с запасом.
+    # Полосы по трём краям с диагональными miter-стыками в правых углах: без miter
+    # полосы пересекаются в углах крестом (видимые швы пересекающихся плоскостей снизу).
+    # Диагональ — от внутреннего угла (fw-d_in, fy1-d_in) под 45° через середину дуги R5;
+    # полосы перекрываются на ~1 мм вдоль диагонали (стык встык даёт дубли вершин в union).
+    def miter_cutter(poly):
+        return prism_manifold(poly, EX, EY, EZ, -FLANGE_PLATE_T - 1.0, RIM_T + 2.0)
+
+    ov = 0.7  # перекрытие полос вдоль диагонали (по осям; перпендикулярно ~1.0 мм)
+    icx, icy_t, icy_b = fw - d_in, fy1 - d_in, fy0 + d_in
     right_poly = [(fw - s, z) for s, z in prof]
-    body = body + prism_manifold(right_poly, EX, EZ, EY, fy0 - 1.0, fy1 + 1.0)
+    rstrip = prism_manifold(right_poly, EX, EZ, EY, fy0 - 1.0, fy1 + 1.0)
+    rstrip = rstrip - miter_cutter([(icx, icy_t + ov), (icx, icy_t + 12.0), (icx + 12.0, icy_t + 12.0 + ov)])
+    rstrip = rstrip - miter_cutter([(icx, icy_b - ov), (icx, icy_b - 12.0), (icx + 12.0, icy_b - 12.0 - ov)])
+    body = body + rstrip
     # Верхний край: сечение в (y, z), s = fy1 - y; левый конец — стенка на x=FLANGE_END_X.
     top_poly = [(fy1 - s, z) for s, z in prof]
-    body = body + prism_manifold(top_poly, EY, EZ, EX, FLANGE_END_X, fw + 1.0)
+    tstrip = prism_manifold(top_poly, EY, EZ, EX, FLANGE_END_X, fw + 1.0)
+    tstrip = tstrip - miter_cutter([(icx, icy_t - ov), (icx + 12.0, icy_t - ov), (icx + 12.0, icy_t + 12.0 - ov)])
+    body = body + tstrip
     # Нижний край: сечение в (y, z), s = y - fy0; левый конец — стенка на x=FLANGE_END_X.
     bot_poly = [(fy0 + s, z) for s, z in prof]
-    body = body + prism_manifold(bot_poly, EY, EZ, EX, FLANGE_END_X, fw + 1.0)
-    # Рамка каймы: полосы z=0..RIM_T у правого/верхнего/нижнего краёв (верх/низ от x=14).
-    z0, z1 = 0.0, RIM_T
-    frame_specs = [
-        ([(fw - RIM_W, fy0 - 1.0), (fw + 1.0, fy0 - 1.0),
-          (fw + 1.0, fy1 + 1.0), (fw - RIM_W, fy1 + 1.0)], EX, EY),
-        ([(FLANGE_END_X, fy1 - RIM_W), (fw + 1.0, fy1 - RIM_W),
-          (fw + 1.0, fy1 + 1.0), (FLANGE_END_X, fy1 + 1.0)], EX, EY),
-        ([(FLANGE_END_X, fy0 - 1.0), (fw + 1.0, fy0 - 1.0),
-          (fw + 1.0, fy0 + RIM_W), (FLANGE_END_X, fy0 + RIM_W)], EX, EY),
-    ]
-    for poly, u, v in frame_specs:
-        body = body + prism_manifold(poly, u, v, EZ, z0, z1)
+    bstrip = prism_manifold(bot_poly, EY, EZ, EX, FLANGE_END_X, fw + 1.0)
+    bstrip = bstrip - miter_cutter([(icx, icy_b + ov), (icx + 12.0, icy_b + ov), (icx + 12.0, icy_b - 12.0 + ov)])
+    body = body + bstrip
     # Обрезка призмой контура flange: углы R5 не вылезают квадратом.
     contour_poly = rounded_rect_right_corners(0.0, fw, fy0, fy1, CORNER_R)
     clip = prism_manifold(contour_poly, EX, EY, EZ, -FLANGE_PLATE_T - 1.0, RIM_T + 2.0)
