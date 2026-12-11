@@ -64,7 +64,7 @@ CLEARANCE=0.5 мм справа/сверху/снизу от номинальн�
 пластина-призма по нижней кривой лофта (z -2.5..0) + лофт скоса (одна непрерывная
 поверхность по контуру: кольца — смещения внутреннего контура каймы, в углах конические
 поверхности без пересечений) + рамка каймы (призма z 0..2.5 с внутренним контуром R3),
-всё обрезанное пересечением с призмой контура с зазором; плита фактуры шагом 0.3 мм утоплена в лист на 0.8 мм.
+всё обрезанное пересечением с призмой контура с зазором; плита фактуры шагом 0.3 мм по гладкой базе — верху тела по параметризации лофта (низ базы −0.05, верх +фактура +0.05).
 Bbox 119.5x164x~6.5.
 
 Ориентация экспорта (печать): задняя сторона вниз на стол (z=0),
@@ -494,12 +494,10 @@ def _bend_profile_sz():
     return pts
 
 
-def _flange_outer_z(px, py):
-    """Высота лицевой поверхности без фактуры (верхняя огибающая профиля равномерного листа):
-    кайма +2.5, изгиб R3.5, скос 45°, сопряжение R0.5, пластина z=0. В зоне среза
-    внутреннего угла каймы R3 плита идёт по рамке каймы и огибающей скоса без полок."""
+def _flange_face_z(s):
+    """Лицевая линия профиля равномерного листа как функция s (расстояние от внешнего
+    контура): кайма +2.5, изгиб R3.5, скос 45°, сопряжение R0.5, пластина z=0."""
     th = np.radians(45.0)
-    t = FLANGE_PLATE_T
     a, r1, r2 = RIM_W, BEND_R, BEND2_R
     T1 = r1 * np.tan(th / 2.0)
     T2 = r2 * np.tan(th / 2.0)
@@ -508,29 +506,83 @@ def _flange_outer_z(px, py):
     sp = c2s + T2
     t1s = a + r1 * np.sin(th)          # касание изгиба 1 со скосом (s=7.475)
     t2s = c2s - T2 * np.cos(th)        # касание скоса с дугой 2 (s=8.803)
+    s = np.asarray(s, dtype=np.float64)
+    z = np.full(s.shape, RIM_T)  # плоская кайма
+    arc1 = (s > a) & (s < t1s)
+    z = np.where(arc1, (RIM_T - r1) + np.sqrt(np.maximum(r1 ** 2 - (s - a) ** 2, 0.0)), z)
+    slope = (s >= t1s) & (s < t2s)
+    z = np.where(slope, RIM_T - (s - c1s) * np.tan(th), z)
+    arc2 = (s >= t2s) & (s < sp)
+    z = np.where(arc2, r2 - np.sqrt(np.maximum(r2 ** 2 - (s - sp) ** 2, 0.0)), z)
+    z = np.where(s >= sp, 0.0, z)  # основная пластина z=0
+    return z
 
-    def face_of(s):
-        s = np.asarray(s, dtype=np.float64)
-        z = np.full(s.shape, RIM_T)  # плоская кайма
-        arc1 = (s > a) & (s < t1s)
-        z = np.where(arc1, (RIM_T - r1) + np.sqrt(np.maximum(r1 ** 2 - (s - a) ** 2, 0.0)), z)
-        slope = (s >= t1s) & (s < t2s)
-        z = np.where(slope, RIM_T - (s - c1s) * np.tan(th), z)
-        arc2 = (s >= t2s) & (s < sp)
-        z = np.where(arc2, r2 - np.sqrt(np.maximum(r2 ** 2 - (s - sp) ** 2, 0.0)), z)
-        z = np.where(s >= sp, 0.0, z)  # основная пластина z=0
-        return z
 
+def _flange_outer_z(px, py):
+    """Запасная (аналитическая) высота лицевой поверхности: max() плоскостей трёх сторон.
+    Используется только для точек, где луч по телу не дал пересечения."""
     fw = LID_W - CLEARANCE
     fy0, fy1 = CLEARANCE, LID_H - CLEARANCE
-    # Полосы каймы идут на всю длину до левого торца x=0 — профиль плиты без переходов.
-    z_right = face_of(fw - px)
-    z_top = face_of(fy1 - py)
-    z_bot = face_of(py - fy0)
-    outer = np.maximum(z_right, np.maximum(z_top, z_bot))
-    # Угол: над каймой плита идёт по рамке (верх 2.5), над скосом — по miter-огибающей
-    # полос; полки в зоне угла нет (тело там — рамка + полосы без срезов).
-    return outer
+    z_right = _flange_face_z(fw - px)
+    z_top = _flange_face_z(fy1 - py)
+    z_bot = _flange_face_z(py - fy0)
+    return np.maximum(z_right, np.maximum(z_top, z_bot))
+
+
+def _flange_base_z(px, py):
+    """Гладкая база плиты фактуры = верх тела по параметризации лофта: расстояние точки
+    до внутреннего контура каймы (прямые + дуги R3) даёт s_eff=5+dist, высота —
+    лицевая линия профиля. В углах: конические кольца (d=3-rho при rho>=0.5) и кольца
+    R0.5 с центрами, уходящими по биссектрисе (квадратное уравнение |P-C(d)|=0.5) —
+    поверхность без фасеточных изломов и без max()-складки. Над каймой — 2.5."""
+    px = np.asarray(px, dtype=np.float64)
+    py = np.asarray(py, dtype=np.float64)
+    fw = LID_W - CLEARANCE
+    fy0, fy1 = CLEARANCE, LID_H - CLEARANCE
+    R3 = INNER_CORNER_R
+    xr = fw - RIM_W                    # 114.5
+    yt = fy1 - RIM_W                   # 159.5
+    yb = fy0 + RIM_W                   # 5.5
+    Ot = (fw - RIM_W - R3, fy1 - RIM_W - R3)   # (111.5, 156.5)
+    Ob = (fw - RIM_W - R3, fy0 + RIM_W + R3)   # (111.5, 8.5)
+
+    def seg_dist(ax, ay, bx, by):
+        vx, vy = bx - ax, by - ay
+        L2 = vx * vx + vy * vy
+        t = np.clip(((px - ax) * vx + (py - ay) * vy) / L2, 0.0, 1.0)
+        return np.hypot(px - (ax + t * vx), py - (ay + t * vy))
+
+    d = seg_dist(xr, Ob[1], xr, Ot[1])          # правая прямая
+    d = np.minimum(d, seg_dist(0.0, yt, Ot[0], yt))   # верхняя прямая
+    d = np.minimum(d, seg_dist(0.0, yb, Ob[0], yb))   # нижняя прямая
+    # Углы: конические кольца (d=3-rho) и кольца R0.5 с уходящими центрами C(d)=O+a*(1,sgn),
+    # a=2.5-d: |P-C(d)|=0.5 — квадратное уравнение, корень с углом в секторе дуги.
+    for (ox, oy), sgn, a1, a2 in ((Ot, 1.0, 0.0, 90.0), (Ob, -1.0, -90.0, 0.0)):
+        wx, wy = px - ox, py - oy
+        rho = np.hypot(wx, wy)
+        phi = np.degrees(np.arctan2(wy, wx))
+        in_sec = (phi >= a1) & (phi <= a2)
+        d = np.minimum(d, np.where(in_sec & (rho >= 0.5), R3 - rho, np.inf))
+        ssum = wx + sgn * wy
+        disc = ssum ** 2 - 2.0 * (rho ** 2 - 0.25)
+        sq = np.sqrt(np.maximum(disc, 0.0))
+        for s2 in (1.0, -1.0):
+            a = (ssum + s2 * sq) / 2.0
+            dd = 2.5 - a
+            phic = np.degrees(np.arctan2(wy - sgn * a, wx - a))
+            valid = (disc >= 0.0) & (dd > 2.5) & (phic >= a1) & (phic <= a2)
+            d = np.minimum(d, np.where(valid, dd, np.inf))
+    # Сторона каймы (NE от внутреннего контура): верх рамки 2.5
+    rim = ((px >= xr) & (py >= yb) & (py <= yt)
+           | (py >= yt) & (px <= xr)
+           | (py <= yb) & (px <= xr))
+    for (ox, oy), a1, a2 in ((Ot, 0.0, 90.0), (Ob, -90.0, 0.0)):
+        dx, dy = px - ox, py - oy
+        rho = np.hypot(dx, dy)
+        phi = np.degrees(np.arctan2(dy, dx))
+        rim |= (phi >= a1) & (phi <= a2) & (rho > R3)
+    z = _flange_face_z(RIM_W + d)
+    return np.where(rim, RIM_T, z)
 
 
 def build_flange_body():
@@ -686,11 +738,12 @@ def build_flange_body():
 def build_flange_solid(tex01):
     """
     Вариант flange: CSG-тело (гнутый лист) + плита фактуры по наружной поверхности.
-    Плита — heightfield-solid с шагом FLANGE_GRID_STEP: верх — наружная поверхность
-    (центр + крутой изгиб + кайма) плюс фактура, низ — наружная поверхность минус
-    0.8 мм по вертикали (утоплена в лист >=0.5 мм везде, под изгибом не выступает:
-    вертикальная толщина листа на изгибе >=1.6 мм). Гашение фактуры только у кромки
-    (FLANGE_EDGE_FADE мм); на стенке изгиба амплитуда полная.
+    База плиты — гладкий верх тела по параметризации лофта (_flange_base_z: расстояние
+    до внутреннего контура каймы -> лицевая линия профиля, в углах — конические кольца
+    и кольца R0.5 с уходящими центрами; совпадение с верхом тела по лучу ≤0.008 мм).
+    Плита — heightfield-solid с шагом FLANGE_GRID_STEP: верх — база + фактура + 0.05
+    (анти-копланарность), низ — база минус 0.05 (перекрытие с телом для чистого union).
+    Гашение фактуры только у кромки (FLANGE_EDGE_FADE мм); на стенке изгиба амплитуда полная.
     Возвращает (trimesh, max_height_above_plate).
     """
     body = build_flange_body()
@@ -745,11 +798,12 @@ def build_flange_solid(tex01):
                 + (tex01[iy1, ix] * (1 - tx) + tex01[iy1, ix1] * tx) * ty)
 
     d_all = _flange_sdf_points(pts)
-    outer = _flange_outer_z(pts[:, 0], pts[:, 1])
+    # База плиты: гладкий верх тела по параметризации лофта (см. _flange_base_z).
+    base = _flange_base_z(pts[:, 0], pts[:, 1])
     fade = smoothstep(d_all / FLANGE_EDGE_FADE)
     tex_h = sample_tex(pts[:, 0], pts[:, 1]) * TEXTURE_DEPTH * fade
-    z_top = outer + tex_h + 0.05  # подъём 0.05 — анти-копланарность с телом при union
-    z_bot = outer - 0.8
+    z_top = base + tex_h + 0.05  # подъём 0.05 — анти-копланарность с телом при union
+    z_bot = base - 0.05
     max_above = float(np.max(tex_h)) + 0.05
 
     npts = len(pts)
