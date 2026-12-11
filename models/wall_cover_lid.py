@@ -5,15 +5,16 @@
 Геометрия (все размеры в мм, STL в мм):
   - Лицевая пластина 120 (ширина X) x 165 (высота Y), толщина PLATE_T=1.6 —
     тонкая кайма заподлицо: лицевая поверхность с фактурой выступает над
-    стеной максимум на 1.6 + 0.8 (фактура) ~= 2.4 мм.
+    стеной максимум на 1.6 + 1.0 (фактура) ~= 2.6 мм.
   - Правые углы (верхний и нижний) скруглены R5, левые — прямые:
     левый край заходит под штукатурку/стену.
-  - Сзади по правому, верхнему и нижнему краям — язычок: отступ от краёв
-    TONGUE_INSET=8, выступ назад TONGUE_DEPTH=6 от задней плоскости
-    пластины, полоса TONGUE_W=3. Слева язычка нет (язычок — П-образная
-    рамка, открытая влево). Углы язычка в месте вставки в дырку
-    скруглены: внешний контур R5 (TONGUE_CORNER_R), внутренний R2 —
-    концентрично, центры дуг в углах рамки.
+  - Сзади по правому, верхнему и нижнему краям — язычок: выступ каймы
+    за язычок TONGUE_INSET=5 мм с трёх сторон, выступ назад
+    TONGUE_DEPTH=6 мм от задней плоскости пластины, полоса TONGUE_W=3.
+    Слева язычка нет (язычок — П-образная рамка, открытая влево).
+    Углы язычка скруглены: внешний контур R5 (TONGUE_CORNER_R) с
+    собственными центрами дуг (отступ 5 мм от краёв пластины),
+    внутренний контур R2 концентрично внешнему.
   - Левый край: клиновидный сход на нет — толщина плавно (smoothstep)
     уменьшается от 1.6 мм до WEDGE_TIP_T=0.8 мм на последних
     LEFT_WEDGE_W=12 мм.
@@ -21,30 +22,34 @@
     и нижнему краям (у левого края фаску заменяет клин), фактура у краёв
     сходит на нет (полоса EDGE_FADE=4 мм поверх фаски).
 
-Фактура штукатурки — по фотографии с линейкой (PHOTO_PATH):
-  Калибровка: на фото линейка 0-16 см вдоль левого края. Детект всех
-  миллиметровых меток дал 160 последовательных меток на строках
-  y=656..2147 px (фото 1920x2560): среднее расстояние 1491/159 = 9.38 px/мм.
-  Локальный масштаб из-за перспективы меняется ~9.8 (верх) -> ~9.0 (низ),
-  для кропа использовано среднее 9.38 px/мм.
-  Кроп без линейки: 120x165 мм при этом масштабе = 1126x1548 px,
-  левый верхний угол кропа (600, 800) — правее линейки (её правый край
-  x~412-424), фактура 1:1 с фото.
-  Карта высот: grayscale -> гауссово сглаживание sigma~1.5 мм ->
-  вычитание крупномасштабного фона (sigma~20 мм, чтобы градиент освещения
-  фото не превращался в купол) -> нормализация по перцентилям 1-99 ->
-  глубина TEXTURE_DEPTH=0.8 мм. Амплитуда гасится у периметра и на фаске.
+Тело крышки собрано CSG на manifold3d: пластина — призма по точному
+rounded-rect контуру (дуги с шагом ARC_STEP_DEG=1.5°, погрешность хорды
+<0.001 мм), язычок — внешняя призма минус внутренняя, клин и фаска —
+вычитанием призм-резов. Фактура — отдельной плитой-сеткой (верх с
+высотами по карте, низ внутри пластины), union с телом.
 
-Меш: heightfield-solid на numpy/trimesh. Лицевая поверхность — сетка
-с шагом GRID_STEP=0.6 мм с высотами по карте; нижняя поверхность —
-плоскость с уступом язычка; боковые стенки по контуру со скруглёнными
-углами. Тело замкнутое (watertight).
+Фактура штукатурки — настоящие бесшовные displacement-карты с Poly Haven
+(CC0):
+  - Grey Plaster 03 (основная, мягкие бугорки):
+    https://polyhaven.com/a/grey_plaster_03
+    файл: img/grey_plaster_03_disp_2k.jpg
+    https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/grey_plaster_03/grey_plaster_03_disp_2k.jpg
+  - White Stucco 02 (мелкое зерно, 20% в бленде):
+    https://polyhaven.com/a/white_stucco_02
+    файл: img/white_stucco_02_disp_2k.jpg
+    https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/white_stucco_02/white_stucco_02_disp_2k.jpg
+Масштаб: тайл TEXTURE_TILE_MM=180 мм; бугорки основной карты ~15-20 мм,
+зерно второй ~3-4 мм — как на фото пользователя. Кроп 120x165 мм по
+центру тайла. Карта высот: grayscale -> гауссово сглаживание ->
+нормализация по перцентилям 1-99 -> бленд 80/20 -> нормализация ->
+глубина TEXTURE_DEPTH=1.0 мм. Амплитуда гасится у периметра и на фаске.
+Использованная карта высот сохраняется в img/plaster_heightmap.png.
 
 Ориентация экспорта (печать): задняя сторона (язычок) вниз на стол
-(z=0), фактура сверху. Итоговый bbox ~120 x 165 x 8.4 мм
-(6 язычок + 1.6 пластина + 0.8 фактура).
+(z=0), фактура сверху. Итоговый bbox ~120 x 165 x 8.6 мм
+(6 язычок + 1.6 пластина + 1.0 фактура).
 
-Запуск (системный python3, нужны numpy, PIL, trimesh):
+Запуск (системный python3, нужны numpy, PIL, trimesh, manifold3d):
     python3 models/wall_cover_lid.py
 Выход: stl/wall_cover_lid.stl, img/plaster_heightmap.png
 """
@@ -54,47 +59,38 @@ import os
 import numpy as np
 import trimesh
 from PIL import Image, ImageFilter
+from manifold3d import Manifold, Mesh
 
 # ---------------------------------------------------------------------------
 # Параметры (мм) — крутить здесь
 # ---------------------------------------------------------------------------
 LID_H = 165.0        # высота лицевой пластины (Y)
 LID_W = 120.0        # ширина лицевой пластины (X)
-CORNER_R = 5.0       # радиус скругления правых углов
+CORNER_R = 5.0       # радиус скругления правых углов пластины
 PLATE_T = 1.6        # толщина пластины (тонкая кайма заподлицо)
-TONGUE_INSET = 8.0   # отступ язычка от краёв пластины
+TONGUE_INSET = 5.0   # выступ каймы за язычок с трёх сторон (прав/верх/низ)
 TONGUE_DEPTH = 6.0   # выступ язычка назад от задней плоскости пластины
-TEXTURE_DEPTH = 0.8  # глубина фактуры штукатурки
+TONGUE_W = 3.0       # ширина полосы язычка
+TONGUE_CORNER_R = 5.0                    # внешний контур углов язычка
+TONGUE_CORNER_R_IN = TONGUE_CORNER_R - TONGUE_W   # внутренний контур: R2
+TEXTURE_DEPTH = 1.0  # глубина фактуры штукатурки
+TEXTURE_TILE_MM = 180.0  # размер тайла текстуры в мм (масштаб бугорков)
 EDGE_FADE = 4.0      # полоса гашения фактуры у периметра (поверх фаски)
 CHAMFER = 1.2        # фаска лицевой стороны (правый/верх/низ), 45°
 LEFT_WEDGE_W = 12.0  # ширина клиновидного схода у левого края
-GRID_STEP = 0.6      # шаг сетки лицевой поверхности
+WEDGE_TIP_T = 0.8    # толщина пластины на самом левом крае (клин на нет)
+GRID_STEP = 0.6      # шаг сетки плиты фактуры
+ARC_STEP_DEG = 1.5   # шаг дуг контуров (погрешность хорды <0.001 мм)
 
 # Дополнительные параметры:
-TONGUE_W = 3.0            # ширина полосы язычка
-TONGUE_CORNER_R = 5.0     # радиус внешнего контура углов язычка
-TONGUE_CORNER_R_IN = TONGUE_CORNER_R - TONGUE_W  # внутренний контур: R2
-TONGUE_END_X = 16.0       # левый конец верхнего/нижнего язычка (от левого края)
-WEDGE_TIP_T = 0.8        # толщина пластины на самом левом крае (клин на нет)
+TONGUE_END_X = 16.0  # левый конец верхнего/нижнего язычка (от левого края)
+TEXTURE_BLEND_MAIN = 0.8   # вес основной карты (Grey Plaster 03) в бленде
+BLUR_MAIN_MM = 0.8         # сглаживание основной карты
+BLUR_GRAIN_MM = 0.5        # сглаживание зернистой карты
 
-# Фото штукатурки с линейкой (исходник фактуры):
-PHOTO_PATH = "/home/ilya/.omp/agent/blobs/027ea816bcfcdc16b9b37f1d4b097082e4e7529967ac68a1278d8b8cb1c910e5.png"
-
-# Калибровка по линейке на фото (см. шапку): метки 0..16 см, детект
-# миллиметровых меток y=656..2147 px на фото 1920x2560.
-TICK_FIRST_Y = 656.0    # первая миллиметровая метка, px
-TICK_LAST_Y = 2147.0    # последняя миллиметровая метка, px
-TICK_INTERVALS = 159    # интервалов между 160 детектированными метками
-PX_PER_MM = (TICK_LAST_Y - TICK_FIRST_Y) / TICK_INTERVALS  # ~9.38 px/мм
-
-# Кроп фактуры без линейки: левый верхний угол в px фото и размер в px.
-CROP_X0 = 600
-CROP_Y0 = 800
-CROP_W_PX = int(round(LID_W * PX_PER_MM))   # 1126 px
-CROP_H_PX = int(round(LID_H * PX_PER_MM))   # 1548 px
-
-BLUR_SIGMA_MM = 1.5     # гауссово сглаживание карты высот
-BG_SIGMA_MM = 20.0      # масштаб крупномасштабного фона (вычитается)
+# Исходные displacement-карты (Poly Haven, CC0) в img/:
+TEX_MAIN_PATH = "img/grey_plaster_03_disp_2k.jpg"    # Grey Plaster 03
+TEX_GRAIN_PATH = "img/white_stucco_02_disp_2k.jpg"   # White Stucco 02
 
 # Уровни Z в печатной ориентации: язычок вниз на стол.
 Z_BACK = TONGUE_DEPTH              # задняя плоскость пластины (6)
@@ -121,69 +117,67 @@ def smoothstep(t):
 
 
 # ---------------------------------------------------------------------------
-# Карта высот по фото
+# Карта высот по бесшовным текстурам Poly Haven
 # ---------------------------------------------------------------------------
-def build_heightmap(nx, ny):
+def _tile_crop(img, blur_mm):
+    """Кроп 120x165 мм по центру тайла TEXTURE_TILE_MM + гауссово сглаживание."""
+    w, h = img.size
+    px_per_mm = w / TEXTURE_TILE_MM
+    cw = int(round(LID_W * px_per_mm))
+    ch = int(round(LID_H * px_per_mm))
+    x0 = (w - cw) // 2
+    y0 = (h - ch) // 2
+    crop = img.crop((x0, y0, x0 + cw, y0 + ch))
+    if blur_mm > 0:
+        crop = crop.filter(ImageFilter.GaussianBlur(blur_mm * px_per_mm))
+    return crop
+
+
+def _normalize01(arr):
+    lo, hi = np.percentile(arr, [1.0, 99.0])
+    return np.clip((arr - lo) / (hi - lo), 0.0, 1.0)
+
+
+def build_heightmap(root, nx, ny):
     """
     Карта высот фактуры на сетке (ny, nx): j=0 — нижний край крышки.
-    Возвращает (heightmap01, info) — нормализованную карту 0..1 и справку.
+    Возвращает (heightmap01, info).
     """
-    if not os.path.isfile(PHOTO_PATH):
-        raise FileNotFoundError(f"фото штукатурки не найдено: {PHOTO_PATH}")
-    photo = Image.open(PHOTO_PATH).convert("L")
-    pw, ph = photo.size
-    x1, y1 = CROP_X0 + CROP_W_PX, CROP_Y0 + CROP_H_PX
-    if x1 > pw or y1 > ph:
-        raise ValueError(f"кроп ({CROP_X0},{CROP_Y0})-({x1},{y1}) вне фото {pw}x{ph}")
-    crop = photo.crop((CROP_X0, CROP_Y0, x1, y1))
+    paths = {}
+    for key, rel in (("main", TEX_MAIN_PATH), ("grain", TEX_GRAIN_PATH)):
+        p = os.path.join(root, rel)
+        if not os.path.isfile(p):
+            raise FileNotFoundError(f"карта текстуры не найдена: {p}")
+        paths[key] = p
 
-    # Гауссово сглаживание ~BLUR_SIGMA_MM в пикселях фото.
-    blur_px = BLUR_SIGMA_MM * PX_PER_MM
-    smooth = crop.filter(ImageFilter.GaussianBlur(blur_px))
+    def grid_of(path, blur_mm):
+        img = Image.open(path).convert("L")
+        crop = _tile_crop(img, blur_mm)
+        crop = crop.resize((nx, ny), Image.LANCZOS)
+        arr = np.asarray(crop, dtype=np.float64)
+        return _normalize01(arr[::-1, :])  # j=0 — низ крышки
 
-    # Крупномасштабный фон (градиент освещения): сильный даунскейл и обратно.
-    bg_px = BG_SIGMA_MM * PX_PER_MM
-    down = max(8, int(round(bg_px)))
-    bg = (smooth.resize((max(1, smooth.width // down), max(1, smooth.height // down)),
-                         Image.BILINEAR)
-                .resize(smooth.size, Image.BILINEAR))
-
-    tex = (np.asarray(smooth, dtype=np.float64)
-           - np.asarray(bg, dtype=np.float64))
-
-    # Ресемпл на сетку крышки: строка 0 изображения = верхний край (y=LID_H).
-    tex_img = Image.fromarray(np.clip(tex + 128.0, 0, 255).astype(np.uint8))
-    tex_img = tex_img.resize((nx, ny), Image.LANCZOS)
-    grid = np.asarray(tex_img, dtype=np.float64) - 128.0
-    grid = grid[::-1, :]  # j=0 — низ крышки
-
-    # Нормализация по перцентилям 1-99 в [0,1].
-    lo, hi = np.percentile(grid, [1.0, 99.0])
-    norm = np.clip((grid - lo) / (hi - lo), 0.0, 1.0)
+    main = grid_of(paths["main"], BLUR_MAIN_MM)
+    grain = grid_of(paths["grain"], BLUR_GRAIN_MM)
+    blend = TEXTURE_BLEND_MAIN * main + (1.0 - TEXTURE_BLEND_MAIN) * grain
+    norm = _normalize01(blend)
 
     info = {
-        "px_per_mm": PX_PER_MM,
-        "crop": (CROP_X0, CROP_Y0, x1, y1),
-        "crop_px": (CROP_W_PX, CROP_H_PX),
-        "blur_sigma_mm": BLUR_SIGMA_MM,
-        "bg_sigma_mm": BG_SIGMA_MM,
-        "percentiles": (float(lo), float(hi)),
+        "tile_mm": TEXTURE_TILE_MM,
+        "main": TEX_MAIN_PATH,
+        "grain": TEX_GRAIN_PATH,
+        "blend_main": TEXTURE_BLEND_MAIN,
     }
     return norm, info
 
 
 # ---------------------------------------------------------------------------
-# Геометрия: SDF контура, верх/низ
+# SDF контура пластины (для плиты фактуры и фаски)
 # ---------------------------------------------------------------------------
 def contour_distance(xs, ys):
-    """
-    Расстояние от точек сетки до контура пластины (внутри > 0) и маска
-    «точка внутри контура». Контур: прямоугольник 120x165, правые углы
-    скруглены R5, левые прямые.
-    """
+    """Расстояние до контура пластины (внутри > 0): правые углы R5, левые прямые."""
     X, Y = np.meshgrid(xs, ys)  # (ny, nx), j=0 — y=0 (низ)
     d = np.minimum(np.minimum(X, LID_W - X), np.minimum(Y, LID_H - Y))
-    # Правые углы: внутри угловых квадратов границу задаёт дуга.
     for cy in (CORNER_R, LID_H - CORNER_R):
         in_corner = (X >= LID_W - CORNER_R) & ((Y <= CORNER_R) if cy == CORNER_R
                                                else (Y >= LID_H - CORNER_R))
@@ -191,11 +185,11 @@ def contour_distance(xs, ys):
         d = np.where(in_corner, d_arc, d)
     return d
 
+
 def chamfer_distance(xs, ys):
     """
     Расстояние до краёв, где идёт фаска: правый, верхний, нижний
-    (левый край исключён — там фаску заменяет клин, иначе фаска 1.2 мм
-    срезала бы клин 0.8 мм на нет). В правых углах — расстояние до дуги.
+    (левый край исключён — там фаску заменяет клин).
     """
     X, Y = np.meshgrid(xs, ys)
     d = np.minimum(np.minimum(LID_W - X, Y), LID_H - Y)
@@ -207,65 +201,129 @@ def chamfer_distance(xs, ys):
     return d
 
 
-def _in_rounded_rect(X, Y, x0, x1, y0, y1, r, cx):
-    """
-    Точки внутри прямоугольника [x0,x1]x[y0,y1] с правыми углами,
-    скруглёнными радиусом r вокруг центров (cx, y0+r) и (cx, y1-r).
-    """
-    inside = (X >= x0) & (X <= x1) & (Y >= y0) & (Y <= y1)
-    for cy in (y0 + r, y1 - r):
-        in_corner = (X >= x1 - r) & ((Y <= y0 + r) if cy == y0 + r
-                                     else (Y >= y1 - r))
-        inside &= ~in_corner | (np.hypot(X - cx, Y - cy) <= r)
-    return inside
+def wedge_profile_z(X):
+    """Z лицевой поверхности клина: толщина 0.8 -> 1.6 на LEFT_WEDGE_W."""
+    return Z_BACK + WEDGE_TIP_T + (PLATE_T - WEDGE_TIP_T) * smoothstep(X / LEFT_WEDGE_W)
 
 
-def tongue_mask(X, Y):
-    """
-    Маска язычка на задней стороне: П-образная рамка (справа/верх/низ)
-    между внешним и внутренним контурами. Внешний контур — отступ
-    TONGUE_INSET от краёв пластины, углы R5; внутренний — ещё на
-    TONGUE_W внутрь, углы R2; центры дуг общие (концентрично).
-    """
-    x_out = LID_W - TONGUE_INSET                 # 112: внешняя граница справа
-    y_out_lo, y_out_hi = TONGUE_INSET, LID_H - TONGUE_INSET   # 8..157
-    x_in = x_out - TONGUE_W                      # 109: внутренняя граница
-    y_in_lo, y_in_hi = y_out_lo + TONGUE_W, y_out_hi - TONGUE_W  # 11..154
-    cx = x_out - TONGUE_CORNER_R                 # 107: центр дуг углов
-    outer = _in_rounded_rect(X, Y, TONGUE_END_X, x_out, y_out_lo, y_out_hi,
-                             TONGUE_CORNER_R, cx)
-    inner = _in_rounded_rect(X, Y, TONGUE_END_X, x_in, y_in_lo, y_in_hi,
-                             TONGUE_CORNER_R_IN, cx)
-    return outer & ~inner
+# ---------------------------------------------------------------------------
+# Призмы по точным полигонам (дуги) -> Manifold
+# ---------------------------------------------------------------------------
+def rounded_rect_right_corners(x0, x1, y0, y1, r):
+    """CCW-полигон прямоугольника с правыми углами радиуса r (шаг дуги ARC_STEP_DEG)."""
+    n = max(2, int(round(90.0 / ARC_STEP_DEG)))
+    pts = [(x0, y0), (x1 - r, y0)]
+    for k in range(n + 1):  # нижний правый угол: -90..0 градусов
+        a = np.radians(-90.0 + 90.0 * k / n)
+        pts.append((x1 - r + r * np.cos(a), y0 + r + r * np.sin(a)))
+    pts.append((x1, y1 - r))
+    for k in range(n + 1):  # верхний правый угол: 0..90 градусов
+        a = np.radians(90.0 * k / n)
+        pts.append((x1 - r + r * np.cos(a), y1 - r + r * np.sin(a)))
+    pts.append((x1 - r, y1))
+    pts.append((x0, y1))
+    # Убрать соседние дубли (стыки дуг с прямыми участками).
+    out = [pts[0]]
+    for p in pts[1:]:
+        if abs(p[0] - out[-1][0]) > 1e-9 or abs(p[1] - out[-1][1]) > 1e-9:
+            out.append(p)
+    return out
 
 
-def build_solid():
-    """Собирает замкнутый меш крышки. Возвращает (mesh, heightmap01, info)."""
+def prism_manifold(poly2d, u, v, w, w0, w1):
+    """
+    Призма: полигон в координатах (u,v), вытянутый вдоль w от w0 до w1.
+    u, v, w — орты (numpy-массивы). Ориентация чинится по знаку объёма.
+    """
+    P = np.asarray(poly2d, dtype=np.float64)
+    n = len(P)
+    verts = []
+    for ww in (w0, w1):
+        for pu, pv in P:
+            verts.append(pu * u + pv * v + ww * w)
+    faces = []
+    for k in range(1, n - 1):  # крышка w0 (нормаль -w)
+        faces.append((0, k + 1, k))
+    for k in range(1, n - 1):  # крышка w1 (нормаль +w)
+        faces.append((n, n + k, n + k + 1))
+    for k in range(n):         # боковые стенки
+        k2 = (k + 1) % n
+        faces.append((k, k2, n + k2))
+        faces.append((k, n + k2, n + k))
+    tm = trimesh.Trimesh(vertices=np.array(verts), faces=np.array(faces),
+                         process=False)
+    if tm.volume < 0:
+        tm.invert()
+    return Manifold(Mesh(vert_properties=tm.vertices.astype(np.float32),
+                         tri_verts=tm.faces.astype(np.uint32)))
+
+
+EX, EY, EZ = (np.array([1.0, 0, 0]), np.array([0, 1.0, 0]), np.array([0, 0, 1.0]))
+
+
+def build_body():
+    """Тело крышки CSG: пластина - клин - фаски + язычок-рамка."""
+    # Пластина: призма по контуру 120x165, правые углы R5.
+    plate_poly = rounded_rect_right_corners(0.0, LID_W, 0.0, LID_H, CORNER_R)
+    body = prism_manifold(plate_poly, EX, EY, EZ, Z_BACK, Z_FRONT)
+
+    # Левый клин: вычесть призму над smoothstep-профилем (x: 0..12).
+    xs_w = np.arange(0.0, LEFT_WEDGE_W + 0.25, 0.5)
+    wedge_poly = [(float(x), float(wedge_profile_z(np.array([x]))[0])) for x in xs_w]
+    wedge_poly += [(LEFT_WEDGE_W, Z_FRONT + 2.0), (0.0, Z_FRONT + 2.0)]
+    wedge_cut = prism_manifold(wedge_poly, EX, EZ, EY, -1.0, LID_H + 1.0)
+    body = body - wedge_cut
+
+    # Фаски 1.2 мм/45° по передним правому, верхнему, нижнему рёбрам.
+    z_top_cut = Z_FRONT + 2.0
+    top_poly = [(LID_H - CHAMFER, Z_FRONT), (LID_H, Z_FRONT - CHAMFER),
+                (LID_H, z_top_cut), (LID_H - CHAMFER, z_top_cut)]
+    body = body - prism_manifold(top_poly, EY, EZ, EX, -1.0, LID_W + 1.0)
+    bot_poly = [(0.0, Z_FRONT - CHAMFER), (CHAMFER, Z_FRONT),
+                (CHAMFER, z_top_cut), (0.0, z_top_cut)]
+    body = body - prism_manifold(bot_poly, EY, EZ, EX, -1.0, LID_W + 1.0)
+    right_poly = [(LID_W - CHAMFER, Z_FRONT), (LID_W, Z_FRONT - CHAMFER),
+                  (LID_W, z_top_cut), (LID_W - CHAMFER, z_top_cut)]
+    body = body - prism_manifold(right_poly, EX, EZ, EY, -1.0, LID_H + 1.0)
+
+    # Язычок: внешняя призма (отступ 5, углы R5) минус внутренняя (R2).
+    x_out = LID_W - TONGUE_INSET                    # 115
+    y_lo, y_hi = TONGUE_INSET, LID_H - TONGUE_INSET  # 5..160
+    x_in = x_out - TONGUE_W                          # 112
+    outer_poly = rounded_rect_right_corners(TONGUE_END_X, x_out, y_lo, y_hi,
+                                            TONGUE_CORNER_R)
+    inner_poly = rounded_rect_right_corners(TONGUE_END_X, x_in,
+                                            y_lo + TONGUE_W, y_hi - TONGUE_W,
+                                            TONGUE_CORNER_R_IN)
+    tongue_outer = prism_manifold(outer_poly, EX, EY, EZ, 0.0, Z_BACK + 0.5)
+    tongue_inner = prism_manifold(inner_poly, EX, EY, EZ, -1.0, Z_BACK + 1.0)
+    body = body + (tongue_outer - tongue_inner)
+    return body
+
+
+# ---------------------------------------------------------------------------
+# Плита фактуры (heightfield-solid, низ внутри пластины)
+# ---------------------------------------------------------------------------
+def build_texture_slab(tex01):
+    """Плита с высотами фактуры; возвращает (Manifold, max_height_above_plate)."""
     nx = int(round(LID_W / GRID_STEP)) + 1
     ny = int(round(LID_H / GRID_STEP)) + 1
     xs = np.linspace(0.0, LID_W, nx)
     ys = np.linspace(0.0, LID_H, ny)
     X, Y = np.meshgrid(xs, ys)
 
-    tex01, info = build_heightmap(nx, ny)
-
     d = contour_distance(xs, ys)
     inside = d >= 0.0
-    d_ch = chamfer_distance(xs, ys)  # фаска: правый/верх/низ (без левого края)
-
-    # --- Верх (лицевая сторона) ---
+    d_ch = chamfer_distance(xs, ys)
     chamfer_drop = np.clip(CHAMFER - d_ch, 0.0, CHAMFER)
-    # Клин у левого края: толщина 0.8 -> 1.6 на LEFT_WEDGE_W (smoothstep).
-    wedge_t = Z_BACK + WEDGE_TIP_T + (PLATE_T - WEDGE_TIP_T) * smoothstep(X / LEFT_WEDGE_W)
-    z_top = np.minimum(Z_FRONT - chamfer_drop, wedge_t)
-    # Фактура: гасится на фаске и в полосе EDGE_FADE у периметра.
+    base = np.minimum(Z_FRONT - chamfer_drop, wedge_profile_z(X))
     fade = smoothstep((d - CHAMFER) / EDGE_FADE)
-    z_top = z_top + tex01 * TEXTURE_DEPTH * fade
+    # Верх плиты: над пластиной только где фактура; у краёв на 0.1 ниже
+    # лицевой плоскости пластины (без копланарных граней при union).
+    z_top = base - 0.1 * (1.0 - fade) + tex01 * TEXTURE_DEPTH * fade
+    z_bot = np.maximum(base - 0.5, Z_BACK + 0.15)
+    max_above = float(np.max(z_top - base))
 
-    # --- Низ (задняя сторона с язычком) ---
-    z_bot = np.where(tongue_mask(X, Y), Z_BACK - TONGUE_DEPTH, Z_BACK)
-
-    # --- Вершины ---
     top_id = -np.ones((ny, nx), dtype=np.int64)
     bot_id = -np.ones((ny, nx), dtype=np.int64)
     verts = []
@@ -276,12 +334,9 @@ def build_solid():
                 verts.append((xs[i], ys[j], z_top[j, i]))
                 bot_id[j, i] = len(verts)
                 verts.append((xs[i], ys[j], z_bot[j, i]))
-    verts = np.array(verts, dtype=np.float64)
-
-    # --- Грани: верх и низ по ячейкам, где все 4 угла внутри ---
     faces = []
-    edge_count = {}   # undirected edge -> число использований в верхней поверхности
-    edge_dir = {}     # undirected edge -> направленное ребро (p, q)
+    edge_count = {}
+    edge_dir = {}
     for j in range(ny - 1):
         for i in range(nx - 1):
             if not (inside[j, i] and inside[j, i + 1]
@@ -299,24 +354,36 @@ def build_solid():
                 key = (min(p, q), max(p, q))
                 edge_count[key] = edge_count.get(key, 0) + 1
                 edge_dir[key] = (p, q)
-
-    # --- Боковые стенки по граничным рёбрам верхней поверхности ---
-    # Граничное ребро: undirected-ключ встретился ровно 1 раз; направление
-    # хранится в словаре. Стенка: (top_p, bot_p, bot_q), (top_p, bot_q, top_q)
-    # — нормаль наружу при CCW-обходе верха.
     for key, cnt in edge_count.items():
         if cnt != 1:
-            continue  # ребро использовано дважды — не граница
+            continue
         p, q = edge_dir[key]
-        # bot-вершина той же (x,y): bot_id = top_id + 1 по построению выше.
-        bp, bq = p + 1, q + 1
+        bp, bq = p + 1, q + 1  # bot-вершина той же (x,y) — по построению выше
         faces.append((p, bp, bq))
         faces.append((p, bq, q))
 
-    mesh = trimesh.Trimesh(vertices=verts, faces=np.array(faces), process=False)
-    if mesh.volume < 0:
-        mesh.invert()
-    return mesh, tex01, info
+    tm = trimesh.Trimesh(vertices=np.array(verts), faces=np.array(faces),
+                         process=False)
+    if tm.volume < 0:
+        tm.invert()
+    slab = Manifold(Mesh(vert_properties=tm.vertices.astype(np.float32),
+                         tri_verts=tm.faces.astype(np.uint32)))
+    return slab, max_above
+
+
+def build_solid(root):
+    """Тело + плита фактуры через union. Возвращает (trimesh, tex01, info)."""
+    nx = int(round(LID_W / GRID_STEP)) + 1
+    ny = int(round(LID_H / GRID_STEP)) + 1
+    tex01, info = build_heightmap(root, nx, ny)
+    body = build_body()
+    slab, max_above = build_texture_slab(tex01)
+    info["max_texture_above_plate"] = max_above
+    result = body + slab
+    mesh = result.to_mesh()
+    tm = trimesh.Trimesh(vertices=np.asarray(mesh.vert_properties)[:, :3],
+                         faces=np.asarray(mesh.tri_verts), process=False)
+    return tm, tex01, info
 
 
 def main():
@@ -326,7 +393,7 @@ def main():
     os.makedirs(stl_dir, exist_ok=True)
     os.makedirs(img_dir, exist_ok=True)
 
-    mesh, tex01, info = build_solid()
+    mesh, tex01, info = build_solid(root)
 
     stl_path = os.path.join(stl_dir, "wall_cover_lid.stl")
     mesh.export(stl_path, file_type="stl")
@@ -336,20 +403,14 @@ def main():
     hm_img = Image.fromarray((tex01[::-1, :] * 255.0).round().astype(np.uint8), mode="L")
     hm_img.save(hm_path)
 
-    # Проверка загруженного меша.
     check = trimesh.load(stl_path, process=True)
     ext = check.extents
-    print(f"px/mm калибровки: {info['px_per_mm']:.3f} "
-          f"(метки y={TICK_FIRST_Y:.0f}..{TICK_LAST_Y:.0f} px, "
-          f"{TICK_INTERVALS} интервалов)")
-    print(f"кроп фото: x0={info['crop'][0]} y0={info['crop'][1]} "
-          f"x1={info['crop'][2]} y1={info['crop'][3]} "
-          f"({info['crop_px'][0]}x{info['crop_px'][1]} px = "
-          f"{info['crop_px'][0] / info['px_per_mm']:.1f}x"
-          f"{info['crop_px'][1] / info['px_per_mm']:.1f} мм)")
-    print(f"фактура: глубина {TEXTURE_DEPTH} мм, сглаживание "
-          f"sigma={info['blur_sigma_mm']} мм, фон sigma={info['bg_sigma_mm']} мм, "
-          f"перцентили 1-99: {info['percentiles'][0]:.1f}..{info['percentiles'][1]:.1f}")
+    print(f"текстура: Poly Haven CC0, тайл {info['tile_mm']:.0f} мм "
+          f"(бугорки ~15-20 мм), бленд main={info['blend_main']}")
+    print(f"  main: {info['main']}")
+    print(f"  grain: {info['grain']}")
+    print(f"фактура: глубина {TEXTURE_DEPTH} мм, макс. высота над пластиной "
+          f"{info['max_texture_above_plate']:.3f} мм")
     print(f"STL: bbox {ext[0]:.2f} x {ext[1]:.2f} x {ext[2]:.2f} мм, "
           f"watertight={check.is_watertight}, объём={check.volume:.1f} мм^3, "
           f"треугольников={len(check.faces)}, "
