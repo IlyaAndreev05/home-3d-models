@@ -45,20 +45,23 @@ rounded-rect контуру (дуги с шагом ARC_STEP_DEG=1.5°, погр
     недоступны (поисковики не отдали данных), принято середину типичного
     диапазона фактурных декоративных штукатурок 1-2 мм.
 
-Вариант FLANGE (второй файл, stl/wall_cover_lid_flange.stl): тонкий лист
-толщиной 1.6 мм везде (как гнутый металл), контур 120x165 (правые углы
+Вариант FLANGE (второй файл, stl/wall_cover_lid_flange.stl): тонкий гнутый
+лист толщиной 1.6 мм везде (как гнутый металл), контур 120x165 (правые углы
 R5, слева прямой край без клина). Центр: лицевая плоскость z=1.6 (уровень
-стены), тыл z=0. По правому/верхнему/нижнему краям лист отгибается вперёд
-на 5 мм: лицевая поверхность каймы z=6.6, тыл каймы z=5.0, основание
-изгиба на уровне стены. Подъём FLANGE_RISE=5.0 мм на прогоне
-FLANGE_BEND=8 мм smoothstep (d=5..13 мм от края, max наклон ~43°),
-полоса каймы FLANGE_LAND=5 мм у края. У левых концов верхнего/нижнего
-отгиба подъём сходит на нет за 14 мм от левого края. Фактура — по всей
-лицевой поверхности, включая изгиб и полосу каймы (гашение только у
-самой кромки, 1.5 мм). Язычка нет. Реализация: heightfield-solid с шагом
-0.3 мм (верх — лицевая поверхность с изгибом и фактурой, низ — верх минус
-толщина листа), боковые стенки по точному контуру пластины (дуги 1.5°).
-Bbox ~120x165x8.1 (6.6 + фактура 1.5).
+стены), тыл z=0. По правому/верхнему/нижнему краям лист круто отгибается
+вперёд на 5 мм: лицевая поверхность каймы z=6.6, тыл каймы z=5.0, основание
+изгиба на уровне стены. Изгиб прямолинейный под ~80° к плоскости пластины
+(прогон FLANGE_BEND_RUN~0.88 мм на подъём 5 мм, без длинного пологого скоса),
+полоса каймы FLANGE_LAND=5 мм у края. У левых концов верхнего/нижнего отгиба
+подъём обрывается вертикальной торцевой стенкой на x=FLANGE_END_X=14 мм
+(без fade). Под изгибом — пустота (сечение листа не заполнено ниже внутренней
+линии изгиба). Фактура — по всей наружной поверхности, включая стенку изгиба
+и полосу каймы (гашение только у самой кромки, 1.5 мм). Язычка нет.
+Реализация: CSG на manifold3d — центральная пластина-призма (z 0..1.6, контур
+отступлён до подошвы изгиба: под изгибом и каймой пустота до z=0) + полосы
+изгиба по трём краям (сечение гнутого листа толщиной 1.6 по нормали) + рамка
+каймы, всё обрезанное пересечением с призмой полного контура; плита фактуры
+шагом 0.3 мм утоплена в лист на 0.8 мм. Bbox ~120x165x8.1 (6.6 + фактура 1.5).
 
 Ориентация экспорта (печать): задняя сторона вниз на стол (z=0),
 фактура сверху. Плоский вариант: bbox ~120 x 165 x 8.1 мм; flange: ~120 x 165 x 8.1 мм.
@@ -99,12 +102,13 @@ EDGE_FADE = 4.0      # полоса гашения фактуры у перим�
 FLANGE_EDGE_FADE = 1.5  # гашение фактуры flange только у самой кромки
 TEX_LIFT = 0.03  # подъём фактуры плоского варианта над плоскостью пластины (анти-копланарность при union)
 
-# Вариант FLANGE (тонкий изогнутый лист, отгиб вперёд по трём краям, без язычка):
+# Вариант FLANGE (тонкий гнутый лист, крутой отгиб вперёд по трём краям, без язычка):
 FLANGE_RISE = 5.0    # подъём отгиба вперёд над плоскостью центра (лицевая кайма z=6.6, тыл каймы z=5.0)
-FLANGE_BEND = 8.0    # прогон изгиба smoothstep (подъём на d=5..13 мм от края, max наклон ~43°)
 FLANGE_LAND = 5.0    # ширина плоской полосы у края на высоте подъёма
-FLANGE_END_FADE_X = 14.0  # подъём сходит на нет у левых концов за 14 мм от левого края
-FLANGE_GRID_STEP = 0.3    # шаг сетки heightfield варианта flange (0.25 дал бы файл >60 МБ)
+FLANGE_END_X = 14.0  # левый конец верхнего/нижнего отгиба: вертикальная торцевая стенка на x=14 (без fade)
+FLANGE_BEND_ANGLE = 80.0  # угол крутого изгиба к плоскости пластины, градусы
+FLANGE_BEND_RUN = FLANGE_RISE / np.tan(np.radians(FLANGE_BEND_ANGLE))  # прогон изгиба по горизонтали ~0.88 мм на подъём 5 мм
+FLANGE_GRID_STEP = 0.3    # шаг сетки плиты фактуры варианта flange
 CHAMFER = 1.2        # фаска лицевой стороны (правый/верх/низ), 45°
 LEFT_WEDGE_W = 12.0  # ширина клиновидного схода у левого края
 WEDGE_TIP_T = 0.8    # толщина пластины на самом левом крае (клин на нет)
@@ -404,7 +408,7 @@ def build_texture_slab(tex01):
     return slab, max_above
 
 # ---------------------------------------------------------------------------
-# Вариант flange: тонкий изогнутый лист, отгиб вперёд (heightfield-solid по точному контуру)
+# Вариант flange: тонкий гнутый лист, крутой отгиб вперёд (CSG: пластина + полосы изгиба + кайма)
 # ---------------------------------------------------------------------------
 def _sdf_points(P, three_edges=False):
     """SDF контура для произвольных точек P (N,2). three_edges=True — без левого края."""
@@ -421,28 +425,115 @@ def _sdf_points(P, three_edges=False):
     return d
 
 
-def flange_rise(d3, X):
+def _bend_profile_sz():
     """
-    Подъём отгиба вперёд над лицевой плоскостью центра: у краёв
-    (d3<=FLANGE_LAND) FLANGE_RISE, в центре 0, между ними smoothstep-изгиб
-    на прогоне FLANGE_BEND. У левых концов верхнего/нижнего отгиба подъём
-    сходит на нет за FLANGE_END_FADE_X мм от левого края.
-    d3 — расстояние до трёх краёв (правого/верхнего/нижнего).
+    Сечение гнутого листа в координатах (s, z): s — расстояние от края внутрь,
+    z — высота. Наружная (лицевая) линия: кайма z=6.6 при s<=FLANGE_LAND,
+    прямолинейный изгиб под FLANGE_BEND_ANGLE (~80°) с прогоном
+    FLANGE_BEND_RUN по горизонтали на подъём FLANGE_RISE, далее центр z=1.6.
+    Внутренняя линия параллельна наружной со сдвигом по нормали на толщину
+    листа PLATE_T (кайма z=5.0, центр z=0); изломы внутренней линии — пересечения
+    смещённой линии изгиба с плоскостями z=5.0 и z=0. Под изгибом — пустота:
+    сечение не заполнено ниже внутренней линии изгиба.
     """
-    rise = FLANGE_RISE * (1.0 - smoothstep((d3 - FLANGE_LAND) / FLANGE_BEND))
-    return rise * smoothstep(X / FLANGE_END_FADE_X)
+    t = PLATE_T
+    rise = FLANGE_RISE
+    land = FLANGE_LAND
+    run = FLANGE_BEND_RUN
+    z_face_land = t + rise
+    z_back_land = rise
+    hyp = float(np.hypot(run, rise))
+    n_s, n_z = rise / hyp, run / hyp  # лицевая нормаль изгиба в (s, z)
+    # Точка внутренней линии изгиба (смещение наружной вершины каймы по нормали).
+    s1 = land - t * n_s
+    z1 = z_face_land - t * n_z
+    slope = -rise / run  # dz/ds линии изгиба (edge -> центр)
+
+    def s_at(z):
+        return s1 + (z - z1) / slope
+
+    s_inner_land = float(s_at(z_back_land))
+    s_inner_center = float(s_at(0.0))
+    s_max = 10.0  # полоса уходит в пластину с запасом перекрытия
+    return [(0.0, z_back_land), (0.0, z_face_land), (land, z_face_land),
+            (land + run, t), (s_max, t), (s_max, 0.0),
+            (s_inner_center, 0.0), (s_inner_land, z_back_land)]
+
+
+def _flange_outer_z(px, py):
+    """Высота наружной (лицевой) поверхности листа без фактуры в точке (px, py)."""
+    run = FLANGE_BEND_RUN
+
+    def rise_of(s):
+        return FLANGE_RISE * np.clip((FLANGE_LAND + run - s) / run, 0.0, 1.0)
+
+    r_right = rise_of(LID_W - px)
+    r_top = np.where(px >= FLANGE_END_X, rise_of(LID_H - py), 0.0)
+    r_bot = np.where(px >= FLANGE_END_X, rise_of(py), 0.0)
+    return PLATE_T + np.maximum(r_right, np.maximum(r_top, r_bot))
+
+
+def build_flange_body():
+    """Тело flange CSG: центральная пластина + полосы крутого изгиба по трём краям + рамка каймы, обрезанные контуром."""
+    prof = _bend_profile_sz()
+    d_in = prof[6][0]  # подошва внутренней линии изгиба: s, где она выходит на z=0
+    # Центральная пластина: контур, отступлённый на d_in от правого/верхнего/нижнего
+    # краёв (под изгибом и каймой — пустота до z=0); у левых концов верхнего/нижнего
+    # отгиба (x<FLANGE_END_X) пластина доходит до краёв. Правые углы — концентричные R5-d_in.
+    r_in = CORNER_R - d_in
+    n_arc = max(2, int(round(90.0 / ARC_STEP_DEG)))
+    plate_poly = [(0.0, 0.0), (FLANGE_END_X, 0.0), (FLANGE_END_X, d_in),
+                  (LID_W - CORNER_R, d_in)]
+    for k in range(n_arc + 1):  # нижний правый угол пластины
+        a = np.radians(-90.0 + 90.0 * k / n_arc)
+        plate_poly.append((LID_W - CORNER_R + r_in * np.cos(a),
+                           CORNER_R + r_in * np.sin(a)))
+    plate_poly.append((LID_W - d_in, LID_H - CORNER_R))
+    for k in range(n_arc + 1):  # верхний правый угол пластины
+        a = np.radians(90.0 * k / n_arc)
+        plate_poly.append((LID_W - CORNER_R + r_in * np.cos(a),
+                           LID_H - CORNER_R + r_in * np.sin(a)))
+    plate_poly += [(LID_W - CORNER_R, LID_H - d_in), (FLANGE_END_X, LID_H - d_in),
+                   (FLANGE_END_X, LID_H), (0.0, LID_H)]
+    body = prism_manifold(plate_poly, EX, EY, EZ, 0.0, PLATE_T)
+    # Правый край: сечение в (x, z), s = LID_W - x; вытяжка вдоль Y с запасом.
+    right_poly = [(LID_W - s, z) for s, z in prof]
+    body = body + prism_manifold(right_poly, EX, EZ, EY, -1.0, LID_H + 1.0)
+    # Верхний край: сечение в (y, z), s = LID_H - y; левый конец — стенка на x=FLANGE_END_X.
+    top_poly = [(LID_H - s, z) for s, z in prof]
+    body = body + prism_manifold(top_poly, EY, EZ, EX, FLANGE_END_X, LID_W + 1.0)
+    # Нижний край: сечение в (y, z), s = y; левый конец — стенка на x=FLANGE_END_X.
+    bot_poly = [(s, z) for s, z in prof]
+    body = body + prism_manifold(bot_poly, EY, EZ, EX, FLANGE_END_X, LID_W + 1.0)
+    # Рамка каймы: полосы z=5.0..6.6 у правого/верхнего/нижнего краёв (верх/низ от x=14).
+    z0, z1 = FLANGE_RISE, PLATE_T + FLANGE_RISE
+    frame_specs = [
+        ([(LID_W - FLANGE_LAND, -1.0), (LID_W + 1.0, -1.0),
+          (LID_W + 1.0, LID_H + 1.0), (LID_W - FLANGE_LAND, LID_H + 1.0)], EX, EY),
+        ([(FLANGE_END_X, LID_H - FLANGE_LAND), (LID_W + 1.0, LID_H - FLANGE_LAND),
+          (LID_W + 1.0, LID_H + 1.0), (FLANGE_END_X, LID_H + 1.0)], EX, EY),
+        ([(FLANGE_END_X, -1.0), (LID_W + 1.0, -1.0),
+          (LID_W + 1.0, FLANGE_LAND), (FLANGE_END_X, FLANGE_LAND)], EX, EY),
+    ]
+    for poly, u, v in frame_specs:
+        body = body + prism_manifold(poly, u, v, EZ, z0, z1)
+    # Обрезка призмой полного контура пластины: углы R5 не вылезают квадратом.
+    contour_poly = rounded_rect_right_corners(0.0, LID_W, 0.0, LID_H, CORNER_R)
+    clip = prism_manifold(contour_poly, EX, EY, EZ, -1.0, PLATE_T + FLANGE_RISE + 2.0)
+    return body ^ clip
 
 
 def build_flange_solid(tex01):
     """
-    Вариант flange: тонкий изогнутый лист (heightfield-solid, шаг FLANGE_GRID_STEP).
-    Верх — лицевая поверхность (плоскость центра + изгиб отгиба + фактура везде,
-    включая изгиб и полосу каймы), низ — верх минус толщина листа (1.6 мм везде,
-    левый край прямой без клина). Боковые стенки по точному контуру пластины:
-    триангуляция Делоне по сетке + граничным точкам контура (дуги 1.5°),
-    граничные вершины на контуре.
+    Вариант flange: CSG-тело (гнутый лист) + плита фактуры по наружной поверхности.
+    Плита — heightfield-solid с шагом FLANGE_GRID_STEP: верх — наружная поверхность
+    (центр + крутой изгиб + кайма) плюс фактура, низ — наружная поверхность минус
+    0.8 мм по вертикали (утоплена в лист >=0.5 мм везде, под изгибом не выступает:
+    вертикальная толщина листа на изгибе >=1.6 мм). Гашение фактуры только у кромки
+    (FLANGE_EDGE_FADE мм); на стенке изгиба амплитуда полная.
     Возвращает (trimesh, max_height_above_plate).
     """
+    body = build_flange_body()
     step = FLANGE_GRID_STEP
     nx = int(round(LID_W / step)) + 1
     ny = int(round(LID_H / step)) + 1
@@ -492,16 +583,12 @@ def build_flange_solid(tex01):
                 + (tex01[iy1, ix] * (1 - tx) + tex01[iy1, ix1] * tx) * ty)
 
     d_all = _sdf_points(pts)
-    d3 = _sdf_points(pts, three_edges=True)
-    # Тонкий лист 1.6 мм везде (левый край прямой, без клина), тыл центра z=0.
-    thick = PLATE_T
-    rise = flange_rise(d3, pts[:, 0])
-    # Фактура по всей лицевой поверхности, включая изгиб и полосу каймы;
-    # гашение только у самой кромки (FLANGE_EDGE_FADE мм).
+    outer = _flange_outer_z(pts[:, 0], pts[:, 1])
     fade = smoothstep(d_all / FLANGE_EDGE_FADE)
-    z_top = thick + rise + sample_tex(pts[:, 0], pts[:, 1]) * TEXTURE_DEPTH * fade
-    z_bot = rise
-    max_above = float(np.max(z_top - thick - rise))
+    tex_h = sample_tex(pts[:, 0], pts[:, 1]) * TEXTURE_DEPTH * fade
+    z_top = outer + tex_h + 0.05  # подъём 0.05 — анти-копланарность с телом при union
+    z_bot = outer - 0.8
+    max_above = float(np.max(tex_h)) + 0.05
 
     npts = len(pts)
     verts = np.vstack([np.column_stack([pts, z_top]),
@@ -521,14 +608,20 @@ def build_flange_solid(tex01):
         faces.append((p, p + npts, q + npts))
         faces.append((p, q + npts, q))
 
-    tm = trimesh.Trimesh(vertices=verts, faces=np.array(faces), process=False)
-    if tm.volume < 0:
-        tm.invert()
+    slab_tm = trimesh.Trimesh(vertices=verts, faces=np.array(faces), process=False)
+    if slab_tm.volume < 0:
+        slab_tm.invert()
+    slab = Manifold(Mesh(vert_properties=slab_tm.vertices.astype(np.float32),
+                         tri_verts=slab_tm.faces.astype(np.uint32)))
+    result = body + slab
+    mesh = result.to_mesh()
+    tm = trimesh.Trimesh(vertices=np.asarray(mesh.vert_properties)[:, :3],
+                         faces=np.asarray(mesh.tri_verts), process=False)
     return tm, max_above
 
 
 def build_solid(root, flange=False):
-    """Плоский вариант: CSG-тело + плита фактуры. Flange: тонкий изогнутый лист (heightfield)."""
+    """Плоский вариант: CSG-тело + плита фактуры. Flange: гнутый лист (CSG) + плита фактуры."""
     nx = int(round(LID_W / GRID_STEP)) + 1
     ny = int(round(LID_H / GRID_STEP)) + 1
     tex01, info = build_heightmap(root, nx, ny)
