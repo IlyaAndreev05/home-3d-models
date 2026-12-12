@@ -995,21 +995,21 @@ def _frame_profile_sz():
     (выпуклая, затем вогнутая) -> подножие z=0. Касательная непрерывность везде."""
     R = FRAME_HGT
     prof = []
-    for k in range(10):  # внешняя кромка: четверть-окружность, центр (2.5, 0)
-        phi = np.radians(90.0 * k / 9.0)
+    for k in range(121):  # внешняя кромка: четверть-окружность, центр (2.5, 0), шаг 0.75°
+        phi = np.radians(90.0 * k / 120.0)
         prof.append((R - R * float(np.cos(phi)), R * float(np.sin(phi))))
     s_crest = R + FRAME_CREST
     prof.append((s_crest, R))  # конец плоского гребня
     th = np.radians(WAVE_ANG)
     s_inf = s_crest + WAVE_R * float(np.sin(th))
     z_inf = R - WAVE_R * float(np.cos(th))
-    for k in range(1, 7):  # выпуклая дуга: центр (s_crest, 0), точка (s_crest+R sin a, R cos a)
-        a = th * k / 6.0
+    for k in range(1, 21):  # выпуклая дуга: центр (s_crest, 0), точка (s_crest+R sin a, R cos a), шаг 3°
+        a = th * k / 20.0
         prof.append((s_crest + WAVE_R * float(np.sin(a)), WAVE_R * float(np.cos(a))))
     s_foot = s_inf + float(np.sqrt(max(WAVE_R ** 2 - (R - z_inf) ** 2, 0.0)))
     psi_inf = np.degrees(np.arctan2(z_inf - R, s_inf - s_foot))  # угол точки перегиба от центра вогнутой дуги
-    for k in range(1, 7):  # вогнутая дуга: центр (s_foot, R), угол psi_inf -> -90
-        psi = np.radians(psi_inf + (-90.0 - psi_inf) * k / 6.0)
+    for k in range(1, 21):  # вогнутая дуга: центр (s_foot, R), угол psi_inf -> -90, шаг 3°
+        psi = np.radians(psi_inf + (-90.0 - psi_inf) * k / 20.0)
         prof.append((s_foot + WAVE_R * float(np.cos(psi)), R + WAVE_R * float(np.sin(psi))))
     return prof
 
@@ -1044,9 +1044,9 @@ def _frame_ring_pts(s_off):
             pts.append((oc[0] + r * float(np.cos(a)), oc[1] + r * float(np.sin(a))))
 
     _seg((x0, yt), (oc_t[0], yt), 90)
-    _arc(oc_t, 90.0, 0.0, 18)
+    _arc(oc_t, 90.0, 0.0, 72)
     _seg((xr, oc_t[1]), (xr, oc_b[1]), 120)
-    _arc(oc_b, 0.0, -90.0, 18)
+    _arc(oc_b, 0.0, -90.0, 72)
     _seg((oc_b[0], yb), (x0, yb), 90)
     pts.append((x0, yb))
     return np.array(pts, dtype=np.float64)
@@ -1094,8 +1094,11 @@ def build_frame_manifold(dz=0.0):
                          tri_verts=tm.faces.astype(np.uint32)))
 
 
-def _frame_s_points(P):
-    """Расстояние точки до внешнего контура рамки (s внутрь от внешнего края)."""
+def _frame_ring_d(P):
+    """Координата точки вдоль колец лофта рамки (d внутрь от внешнего контура):
+    прямые участки — расстояние до прямых внешнего контура; углы — концентричные
+    дуги R5-d до d=4.5, дальше дуги R0.5 с центрами, уходящими по биссектрисе
+    (квадратное уравнение |P-C(d)|=0.5, как _flange_base_z в v16)."""
     cx, cy = LID_W / 2.0, LID_H / 2.0
     x0, x1 = cx - FRAME_W / 2.0, cx + FRAME_W / 2.0
     y0, y1 = cy - FRAME_H / 2.0, cy + FRAME_H / 2.0
@@ -1111,10 +1114,22 @@ def _frame_s_points(P):
     d = seg_dist(x1, y0 + R, x1, y1 - R)
     d = np.minimum(d, seg_dist(x0, y1, x1 - R, y1))
     d = np.minimum(d, seg_dist(x0, y0, x1 - R, y0))
-    for (ox, oy), in_sq in (((x1 - R, y1 - R), (px > x1 - R) & (py > y1 - R)),
-                            ((x1 - R, y0 + R), (px > x1 - R) & (py < y0 + R))):
-        rho = np.hypot(px - ox, py - oy)
-        d = np.minimum(d, np.where(in_sq, R - rho, np.inf))
+    for (ox, oy), sgn, a1, a2 in (((x1 - R, y1 - R), 1.0, 0.0, 90.0),
+                                  ((x1 - R, y0 + R), -1.0, -90.0, 0.0)):
+        wx, wy = px - ox, py - oy
+        rho = np.hypot(wx, wy)
+        phi = np.degrees(np.arctan2(wy, wx))
+        in_sec = (phi >= a1) & (phi <= a2)
+        d = np.minimum(d, np.where(in_sec & (rho >= 0.5), R - rho, np.inf))
+        ssum = wx + sgn * wy
+        disc = ssum ** 2 - 2.0 * (rho ** 2 - 0.25)
+        sq = np.sqrt(np.maximum(disc, 0.0))
+        for s2 in (1.0, -1.0):
+            a = (ssum + s2 * sq) / 2.0  # a = 4.5-d, центр C(d) = O + a*(1, sgn)
+            dd = 4.5 - a
+            phic = np.degrees(np.arctan2(wy - sgn * a, wx - a))
+            valid = (disc >= 0.0) & (dd > 4.5) & (phic >= a1) & (phic <= a2)
+            d = np.minimum(d, np.where(valid, dd, np.inf))
     return d
 
 
@@ -1161,7 +1176,7 @@ def _frame_clip_manifold(tex01, extended):
     X, Y = np.meshgrid(xs, ys)
     Pgrid = np.column_stack([X.ravel(), Y.ravel()])
     keep_g = ((_rect_sdf_points(Pgrid, x0, x1, y0, y1, CORNER_R) >= 0.0)
-              & (_frame_s_points(Pgrid) <= s_max))
+              & (_frame_ring_d(Pgrid) <= s_max))
     gpts = Pgrid[keep_g]
     ring0 = _frame_ring_pts(0.0)
     ringM = _frame_ring_pts(s_max)
@@ -1186,9 +1201,9 @@ def _frame_clip_manifold(tex01, extended):
     simp[flip] = simp[flip][:, [0, 2, 1]]
     cent = pts[simp].mean(axis=1)
     keep = ((_rect_sdf_points(cent, x0, x1, y0, y1, CORNER_R) >= -0.05)
-            & (_frame_s_points(cent) <= s_max + 0.05) & (np.abs(area2) > 1e-9))
+            & (_frame_ring_d(cent) <= s_max + 0.05) & (np.abs(area2) > 1e-9))
     simp = simp[keep]
-    s_pts = _frame_s_points(pts)
+    s_pts = _frame_ring_d(pts)
     base = _frame_base_z(s_pts)
     h_raw = _sample_tex01(tex01, pts[:, 0], pts[:, 1])
     h_min, h_max = float(h_raw.min()), float(h_raw.max())
