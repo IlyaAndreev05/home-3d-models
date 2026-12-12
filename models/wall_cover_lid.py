@@ -74,7 +74,9 @@ Bbox 119.5x164x~6.5.
  - Деталь 2 (wall_cover_frame.stl): рамка-«волна» 119.5x164.5 (зазор 0.25 мм от дырки),
    полосы справа/сверху/снизу до левого края. Профиль: внешняя четверть R2.5,
    плоский гребень z=2.5 (1.0 мм), волна R2.5/R2.5 по 60° к подножию z=0 на пластине;
-   лофт по контуру без пересечений. Гладкая, без фактуры.
+   лофт по контуру без пересечений. Фактура — та же карта высот, глубина 1.0 мм
+   (пики на номинале волны, впадины на 1.0 ниже; у внешней кромки амплитуда гасится
+   пропорционально высоте профиля; в объединённой — непрерывна через стык с пластиной).
  - Деталь 3 (wall_cover_combined.stl): union деталей 1+2, bbox 119.5x164.5x4.5.
 
 Ориентация экспорта (печать): задняя сторона вниз на стол (z=0),
@@ -1092,6 +1094,143 @@ def build_frame_manifold(dz=0.0):
                          tri_verts=tm.faces.astype(np.uint32)))
 
 
+def _frame_s_points(P):
+    """Расстояние точки до внешнего контура рамки (s внутрь от внешнего края)."""
+    cx, cy = LID_W / 2.0, LID_H / 2.0
+    x0, x1 = cx - FRAME_W / 2.0, cx + FRAME_W / 2.0
+    y0, y1 = cy - FRAME_H / 2.0, cy + FRAME_H / 2.0
+    R = CORNER_R
+    px, py = P[:, 0], P[:, 1]
+
+    def seg_dist(ax, ay, bx, by):
+        vx, vy = bx - ax, by - ay
+        L2 = vx * vx + vy * vy
+        t = np.clip(((px - ax) * vx + (py - ay) * vy) / L2, 0.0, 1.0)
+        return np.hypot(px - (ax + t * vx), py - (ay + t * vy))
+
+    d = seg_dist(x1, y0 + R, x1, y1 - R)
+    d = np.minimum(d, seg_dist(x0, y1, x1 - R, y1))
+    d = np.minimum(d, seg_dist(x0, y0, x1 - R, y0))
+    for (ox, oy), in_sq in (((x1 - R, y1 - R), (px > x1 - R) & (py > y1 - R)),
+                            ((x1 - R, y0 + R), (px > x1 - R) & (py < y0 + R))):
+        rho = np.hypot(px - ox, py - oy)
+        d = np.minimum(d, np.where(in_sq, R - rho, np.inf))
+    return d
+
+
+def _frame_base_z(s):
+    """Высота верха тела рамки по профилю волны как функция s (расстояния от внешнего края):
+    четверть R2.5 -> гребень 2.5 -> волна R2.5/R2.5 по 60° -> подножие 0 при s>=7.83."""
+    s = np.asarray(s, dtype=np.float64)
+    R = FRAME_HGT
+    s_crest = R + FRAME_CREST
+    th = np.radians(WAVE_ANG)
+    s_inf = s_crest + WAVE_R * float(np.sin(th))
+    z_inf = R - WAVE_R * float(np.cos(th))
+    s_foot = s_inf + float(np.sqrt(max(WAVE_R ** 2 - (R - z_inf) ** 2, 0.0)))
+    z = np.zeros(s.shape)
+    m1 = s < R
+    z = np.where(m1, np.sqrt(np.maximum(R ** 2 - (R - s) ** 2, 0.0)), z)
+    z = np.where((s >= R) & (s <= s_crest), R, z)
+    m2 = (s > s_crest) & (s <= s_inf)
+    z = np.where(m2, np.sqrt(np.maximum(WAVE_R ** 2 - (s - s_crest) ** 2, 0.0)), z)
+    m3 = (s > s_inf) & (s <= s_foot)
+    z = np.where(m3, R - np.sqrt(np.maximum(WAVE_R ** 2 - (s - s_foot) ** 2, 0.0)), z)
+    return z
+
+
+def _frame_clip_manifold(tex01, extended):
+    """Клип фактуры рамки: heightfield-solid (верх — текстурированная поверхность
+    база−(1−h)·амплитуда, низ z=-0.1); пересечение с телом рамки вырезает впадины
+    (пики на номинале). Та же карта высот и глубина 1.0 мм, что на пластине.
+    Отдельная деталь (extended=False): амплитуда min(1, база) — гашение у внешней
+    кромки и у подножия, верх не ниже z=0. Объединённая (extended=True): гашение
+    только у внешней кромки, у подножия полная амплитуда — фактура непрерывна
+    через стык волна→пластина."""
+    prof = _frame_profile_sz()
+    s_foot = prof[-1][0]
+    s_max = s_foot
+    cx, cy = LID_W / 2.0, LID_H / 2.0
+    x0, x1 = cx - FRAME_W / 2.0, cx + FRAME_W / 2.0
+    y0, y1 = cy - FRAME_H / 2.0, cy + FRAME_H / 2.0
+    step = FLANGE_GRID_STEP
+    nx = int(round(FRAME_W / step)) + 1
+    ny = int(round(FRAME_H / step)) + 1
+    xs = np.linspace(x0, x1, nx)
+    ys = np.linspace(y0, y1, ny)
+    X, Y = np.meshgrid(xs, ys)
+    Pgrid = np.column_stack([X.ravel(), Y.ravel()])
+    keep_g = ((_rect_sdf_points(Pgrid, x0, x1, y0, y1, CORNER_R) >= 0.0)
+              & (_frame_s_points(Pgrid) <= s_max))
+    gpts = Pgrid[keep_g]
+    ring0 = _frame_ring_pts(0.0)
+    ringM = _frame_ring_pts(s_max)
+    poly = np.vstack([ring0, ringM[::-1]])
+    bpts = []
+    npoly = len(poly)
+    for k in range(npoly):
+        p = poly[k]
+        q = poly[(k + 1) % npoly]
+        seg = float(np.hypot(*(q - p)))
+        m = max(1, int(np.ceil(seg / 0.5)))
+        for i in range(m):
+            bpts.append(p + (q - p) * (i / m))
+    pts = np.vstack([gpts, np.array(bpts)])
+    _, idx = np.unique(np.round(pts, 4), axis=0, return_index=True)
+    pts = pts[np.sort(idx)]
+    simp = Delaunay(pts).simplices.copy()
+    p0, p1, p2 = pts[simp[:, 0]], pts[simp[:, 1]], pts[simp[:, 2]]
+    area2 = ((p1[:, 0] - p0[:, 0]) * (p2[:, 1] - p0[:, 1])
+             - (p1[:, 1] - p0[:, 1]) * (p2[:, 0] - p0[:, 0]))
+    flip = area2 < 0
+    simp[flip] = simp[flip][:, [0, 2, 1]]
+    cent = pts[simp].mean(axis=1)
+    keep = ((_rect_sdf_points(cent, x0, x1, y0, y1, CORNER_R) >= -0.05)
+            & (_frame_s_points(cent) <= s_max + 0.05) & (np.abs(area2) > 1e-9))
+    simp = simp[keep]
+    s_pts = _frame_s_points(pts)
+    base = _frame_base_z(s_pts)
+    h_raw = _sample_tex01(tex01, pts[:, 0], pts[:, 1])
+    h_min, h_max = float(h_raw.min()), float(h_raw.max())
+    h = (h_raw - h_min) / max(h_max - h_min, 1e-9)
+    # Пик на гребне: максимальная точка плоского гребня — ровно на номинале (zmax=2.5).
+    crest = base >= FRAME_HGT - 1e-9
+    if np.any(crest):
+        h[int(np.argmax(np.where(crest, h, -1.0)))] = 1.0
+    if extended:
+        amp = np.where(s_pts < FRAME_HGT, np.minimum(1.0, base), 1.0)
+    else:
+        amp = np.minimum(1.0, base)
+    z_top = base - (1.0 - h) * amp * PLATE_RELIEF + 0.02  # +0.02: без совпадающих граней с телом на пиках
+    z_bot = np.full(len(pts), -0.1)
+    npts = len(pts)
+    verts = np.vstack([np.column_stack([pts, z_top]), np.column_stack([pts, z_bot])])
+    faces = [tuple(t) for t in simp]
+    faces += [(a + npts, c + npts, b + npts) for a, b, c in simp]
+    edge_count, edge_dir = {}, {}
+    for a, b, c in simp:
+        for p, q in ((a, b), (b, c), (c, a)):
+            key = (min(p, q), max(p, q))
+            edge_count[key] = edge_count.get(key, 0) + 1
+            edge_dir[key] = (p, q)
+    for key, cnt in edge_count.items():
+        if cnt != 1:
+            continue
+        p, q = edge_dir[key]
+        faces.append((p, p + npts, q + npts))
+        faces.append((p, q + npts, q))
+    tm = trimesh.Trimesh(vertices=verts, faces=np.array(faces), process=False)
+    if tm.volume < 0:
+        tm.invert()
+    return Manifold(Mesh(vert_properties=tm.vertices.astype(np.float32),
+                         tri_verts=tm.faces.astype(np.uint32)))
+
+
+def build_frame_solid(tex01):
+    """Деталь 2 с фактурой: тело рамки (волна), пересечённое клипом фактуры."""
+    return _manifold_to_tm(build_frame_manifold() ^ _frame_clip_manifold(tex01, extended=False))
+
+
 def _manifold_to_tm(man):
     mesh = man.to_mesh()
     return trimesh.Trimesh(vertices=np.asarray(mesh.vert_properties)[:, :3],
@@ -1099,11 +1238,12 @@ def _manifold_to_tm(man):
 
 
 def build_combined_solid(tex01, frame_dz=0.0):
-    """Деталь 3: union пластины и рамки (рамка на лицевой стороне по периметру)."""
+    """Деталь 3: union текстурированных пластины и рамки (клип рамки в объединённой
+    версии без гашения у подножия — фактура непрерывна через стык волна→пластина)."""
     plate_tm = build_plate_solid(tex01)
     plate = Manifold(Mesh(vert_properties=plate_tm.vertices.astype(np.float32),
                           tri_verts=plate_tm.faces.astype(np.uint32)))
-    frame = build_frame_manifold(dz=frame_dz)
+    frame = build_frame_manifold(dz=frame_dz) ^ _frame_clip_manifold(tex01, extended=True)
     return _manifold_to_tm(plate + frame)
 
 
@@ -1152,7 +1292,7 @@ def main():
     # Новая конструкция (v17): деталь 1 — пластина, деталь 2 — рамка, деталь 3 — объединённая.
     for label, mesh, fname in (
             ("пластина (деталь 1)", build_plate_solid(tex01), "wall_cover_plate.stl"),
-            ("рамка-волна (деталь 2)", _manifold_to_tm(build_frame_manifold()), "wall_cover_frame.stl"),
+            ("рамка-волна (деталь 2)", build_frame_solid(tex01), "wall_cover_frame.stl"),
             ("объединённая (деталь 3)", build_combined_solid(tex01), "wall_cover_combined.stl")):
         stl_path = os.path.join(stl_dir, fname)
         mesh.export(stl_path, file_type="stl")
