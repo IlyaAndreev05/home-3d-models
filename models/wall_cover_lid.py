@@ -71,13 +71,17 @@ Bbox 119.5x164x~6.5.
  - Деталь 1 (wall_cover_plate.stl): пластина 118.8x163.35 по центру дырки 120x165,
    толщина 2.0 (тыл z=-2.0, пики рельефа z=0, впадины z=-1.0), та же карта высот,
    глубина рельефа 1.0 мм. Правые углы R5, левый край прямой.
- - Деталь 2 (wall_cover_frame.stl): рамка-«волна» 119.5x164.5 (зазор 0.25 мм от дырки),
-   полосы справа/сверху/снизу до левого края. Профиль: внешняя четверть R2.5,
-   плоский гребень z=2.5 (1.0 мм), волна R2.5/R2.5 по 60° к подножию z=0 на пластине;
-   лофт по контуру без пересечений. Фактура — та же карта высот, глубина 1.0 мм
-   (пики на номинале волны, впадины на 1.0 ниже; у внешней кромки амплитуда гасится
-   пропорционально высоте профиля; в объединённой — непрерывна через стык с пластиной).
- - Деталь 3 (wall_cover_combined.stl): union деталей 1+2, bbox 119.5x164.5x4.5.
+ - Деталь 2 (wall_cover_frame.stl): рамка-«волна» 123.8x173.35 (x 0.6..124.4, y -4.175..169.175):
+   внешний контур — углы R10 с теми же центрами C_TR/C_BR, что у пластины (R5), концентрично;
+   полосы справа/сверху/снизу до левого края пластины (x=0.6). Полоса 10 мм: 5 мм наружу от
+   кромки пластины (на стену вокруг дырки) + 5 мм нахлёст на пластину. Профиль: внешняя
+   четверть R2.5, плоский гребень z=2.5 (3.17 мм, s 2.5..5.67), волна R2.5/R2.5 по 60° к
+   подножию z=0 при s=10 (в углах подножие сходится в точку центра C). Лофт по контуру
+   (кольца R10-s до s=9.5, дальше R0.5 с уходящими центрами) без пересечений. Фактура —
+   та же карта высот, глубина 1.0 мм (пики на номинале волны, впадины на 1.0 ниже; у внешней
+   кромки амплитуда гасится пропорционально высоте профиля; в объединённой — непрерывна
+   через стык с пластиной).
+ - Деталь 3 (wall_cover_combined.stl): union деталей 1+2, bbox 123.8x173.35x4.5.
 
 Ориентация экспорта (печать): задняя сторона вниз на стол (z=0),
 фактура сверху. Плоский вариант: bbox ~120 x 165 x 8.1 мм; flange: ~119.5 x 164 x 6.5 мм.
@@ -857,12 +861,18 @@ PLATE_W = 118.8        # пластина: дырка 120x165 минус 1%
 PLATE_H = 163.35
 DETAIL_PLATE_T = 2.0   # толщина пластины детали 1: основание 1.0 + рельеф 1.0
 PLATE_RELIEF = 1.0     # глубина рельефа: пики z=0, впадины z=-1.0
-FRAME_W = 119.5        # рамка: зазор 0.25 мм с каждой стороны от дырки
-FRAME_H = 164.5
+FRAME_W = 123.8        # рамка v20: x от 0.6 (левый край пластины) до 124.4
+FRAME_H = 173.35       # y от -4.175 до 169.175 (выход на стену вокруг дырки)
+FRAME_X0, FRAME_X1 = 0.6, 124.4
+FRAME_Y0, FRAME_Y1 = -4.175, 169.175
+FRAME_R_OUT = 10.0     # внешний угол рамки R10, концентрично пластине R5 (центры C_TR/C_BR)
+FRAME_BAND = 10.0      # ширина полосы: внешняя кромка -> подножие волны (s=10)
 FRAME_HGT = 2.5        # высота гребня рамки над z=0
-FRAME_CREST = 1.0      # плоский участок гребня (s от 2.5 до 3.5)
 WAVE_R = 2.5           # радиусы дуг внутренней волны
 WAVE_ANG = 60.0        # угол каждой дуги волны, градусы
+_wave_run = (WAVE_R * np.sin(np.radians(WAVE_ANG))
+             + np.sqrt(WAVE_R ** 2 - (FRAME_HGT - WAVE_R * np.cos(np.radians(WAVE_ANG))) ** 2))
+FRAME_CREST = FRAME_BAND - FRAME_HGT - _wave_run  # плоский гребень: s от 2.5 до 5.67 (3.17 мм)
 
 
 def _rect_sdf_points(P, x0, x1, y0, y1, r):
@@ -998,8 +1008,8 @@ def _frame_profile_sz():
     for k in range(121):  # внешняя кромка: четверть-окружность, центр (2.5, 0), шаг 0.75°
         phi = np.radians(90.0 * k / 120.0)
         prof.append((R - R * float(np.cos(phi)), R * float(np.sin(phi))))
-    s_crest = R + FRAME_CREST
-    prof.append((s_crest, R))  # конец плоского гребня
+    s_crest = FRAME_BAND - _wave_run  # конец плоского гребня (s=5.67), подножие при s=10
+    prof.append((s_crest, R))
     th = np.radians(WAVE_ANG)
     s_inf = s_crest + WAVE_R * float(np.sin(th))
     z_inf = R - WAVE_R * float(np.cos(th))
@@ -1018,11 +1028,10 @@ def _frame_ring_pts(s_off):
     """Кольцо рамки на смещении s_off от внешнего контура: открытая ломаная от левого
     конца верхней полосы (x0, y1-s_off) по трём сторонам к (x0, y0+s_off). Сегментная
     параметризация (как в v15): прямые/дуги с фиксированным числом точек. Дуга угла:
-    при s_off<=4.5 концентричная R5-s_off; дальше R0.5 с центром, уходящим по биссектрисе."""
-    cx, cy = LID_W / 2.0, LID_H / 2.0
-    x0, x1 = cx - FRAME_W / 2.0, cx + FRAME_W / 2.0
-    y0, y1 = cy - FRAME_H / 2.0, cy + FRAME_H / 2.0
-    R = CORNER_R
+    при s_off<=9.5 концентричная R10-s_off (центры C_TR/C_BR — те же, что у пластины R5);
+    дальше R0.5 с центром, уходящим по биссектрисе, до подножия s=10 у точки C."""
+    x0, x1, y0, y1 = FRAME_X0, FRAME_X1, FRAME_Y0, FRAME_Y1
+    R = FRAME_R_OUT
     if s_off <= R - 0.5:
         r = R - s_off
         oc_t = (x1 - R, y1 - R)
@@ -1097,12 +1106,10 @@ def build_frame_manifold(dz=0.0):
 def _frame_ring_d(P):
     """Координата точки вдоль колец лофта рамки (d внутрь от внешнего контура):
     прямые участки — расстояние до прямых внешнего контура; углы — концентричные
-    дуги R5-d до d=4.5, дальше дуги R0.5 с центрами, уходящими по биссектрисе
+    дуги R10-d до d=9.5, дальше дуги R0.5 с центрами, уходящими по биссектрисе
     (квадратное уравнение |P-C(d)|=0.5, как _flange_base_z в v16)."""
-    cx, cy = LID_W / 2.0, LID_H / 2.0
-    x0, x1 = cx - FRAME_W / 2.0, cx + FRAME_W / 2.0
-    y0, y1 = cy - FRAME_H / 2.0, cy + FRAME_H / 2.0
-    R = CORNER_R
+    x0, x1, y0, y1 = FRAME_X0, FRAME_X1, FRAME_Y0, FRAME_Y1
+    R = FRAME_R_OUT
     px, py = P[:, 0], P[:, 1]
 
     def seg_dist(ax, ay, bx, by):
@@ -1125,10 +1132,10 @@ def _frame_ring_d(P):
         disc = ssum ** 2 - 2.0 * (rho ** 2 - 0.25)
         sq = np.sqrt(np.maximum(disc, 0.0))
         for s2 in (1.0, -1.0):
-            a = (ssum + s2 * sq) / 2.0  # a = 4.5-d, центр C(d) = O + a*(1, sgn)
-            dd = 4.5 - a
+            a = (ssum + s2 * sq) / 2.0  # a = 9.5-d, центр C(d) = O + a*(1, sgn)
+            dd = 9.5 - a
             phic = np.degrees(np.arctan2(wy - sgn * a, wx - a))
-            valid = (disc >= 0.0) & (dd > 4.5) & (phic >= a1) & (phic <= a2)
+            valid = (disc >= 0.0) & (dd > 9.5) & (phic >= a1) & (phic <= a2)
             d = np.minimum(d, np.where(valid, dd, np.inf))
     return d
 
@@ -1138,7 +1145,7 @@ def _frame_base_z(s):
     четверть R2.5 -> гребень 2.5 -> волна R2.5/R2.5 по 60° -> подножие 0 при s>=7.83."""
     s = np.asarray(s, dtype=np.float64)
     R = FRAME_HGT
-    s_crest = R + FRAME_CREST
+    s_crest = FRAME_BAND - _wave_run
     th = np.radians(WAVE_ANG)
     s_inf = s_crest + WAVE_R * float(np.sin(th))
     z_inf = R - WAVE_R * float(np.cos(th))
@@ -1165,9 +1172,7 @@ def _frame_clip_manifold(tex01, extended):
     prof = _frame_profile_sz()
     s_foot = prof[-1][0]
     s_max = s_foot
-    cx, cy = LID_W / 2.0, LID_H / 2.0
-    x0, x1 = cx - FRAME_W / 2.0, cx + FRAME_W / 2.0
-    y0, y1 = cy - FRAME_H / 2.0, cy + FRAME_H / 2.0
+    x0, x1, y0, y1 = FRAME_X0, FRAME_X1, FRAME_Y0, FRAME_Y1
     step = FLANGE_GRID_STEP
     nx = int(round(FRAME_W / step)) + 1
     ny = int(round(FRAME_H / step)) + 1
@@ -1175,7 +1180,7 @@ def _frame_clip_manifold(tex01, extended):
     ys = np.linspace(y0, y1, ny)
     X, Y = np.meshgrid(xs, ys)
     Pgrid = np.column_stack([X.ravel(), Y.ravel()])
-    keep_g = ((_rect_sdf_points(Pgrid, x0, x1, y0, y1, CORNER_R) >= 0.0)
+    keep_g = ((_rect_sdf_points(Pgrid, x0, x1, y0, y1, FRAME_R_OUT) >= 0.0)
               & (_frame_ring_d(Pgrid) <= s_max))
     gpts = Pgrid[keep_g]
     ring0 = _frame_ring_pts(0.0)
@@ -1200,7 +1205,7 @@ def _frame_clip_manifold(tex01, extended):
     flip = area2 < 0
     simp[flip] = simp[flip][:, [0, 2, 1]]
     cent = pts[simp].mean(axis=1)
-    keep = ((_rect_sdf_points(cent, x0, x1, y0, y1, CORNER_R) >= -0.05)
+    keep = ((_rect_sdf_points(cent, x0, x1, y0, y1, FRAME_R_OUT) >= -0.05)
             & (_frame_ring_d(cent) <= s_max + 0.05) & (np.abs(area2) > 1e-9))
     simp = simp[keep]
     s_pts = _frame_ring_d(pts)
