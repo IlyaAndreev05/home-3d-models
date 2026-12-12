@@ -100,7 +100,7 @@ import numpy as np
 import trimesh
 from PIL import Image, ImageFilter
 from manifold3d import Manifold, Mesh
-from scipy.ndimage import gaussian_filter, median_filter, zoom
+from scipy.ndimage import gaussian_filter, median_filter, zoom, label, binary_fill_holes, find_objects
 from scipy.spatial import Delaunay
 
 # ---------------------------------------------------------------------------
@@ -861,6 +861,9 @@ PLATE_W = 118.8        # пластина: дырка 120x165 минус 1%
 PLATE_H = 163.35
 DETAIL_PLATE_T = 2.0   # толщина пластины детали 1: основание 1.0 + рельеф 1.0
 PLATE_RELIEF = 1.0     # глубина рельефа: пики z=0, впадины z=-1.0
+TEXTURE_THR = 0.55       # v22: порог бинаризации фактуры (единицы tex01 после блюра): ниже — ямка
+TEXTURE_BLUR_MM = 0.5   # v22: гаусс по карте высот перед порогом, мм
+TEXTURE_MIN_PIT_MM2 = 1.0  # v22: ямки мельче 1 мм² отбрасывать
 FRAME_W = 123.8        # рамка v20: x от 0.6 (левый край пластины) до 124.4
 FRAME_H = 173.35       # y от -4.175 до 169.175 (выход на стену вокруг дырки)
 FRAME_X0, FRAME_X1 = 0.6, 124.4
@@ -937,132 +940,220 @@ def _earclip_poly(poly):
     return tris
 
 
+def _blurred_tex01(tex01):
+    """Карта высот после гаусса TEXTURE_BLUR_MM (шаг сетки tex01 — TEXTURE_GRID_STEP)."""
+    return gaussian_filter(tex01, TEXTURE_BLUR_MM / TEXTURE_GRID_STEP, mode="nearest")
+
+
+def _marching_squares_loops(mask):
+    """Контуры бинарной маски marching squares по центрам текселей (шаг 1 в индексах).
+    Точки пересечений — середины рёбер ячеек, в удвоенных целочисленных координатах.
+    Седловые ячейки: центр внутри (связность 8) — контур срезает нулевые углы."""
+    ny, nx = mask.shape
+    segs = {}
+
+    def _add(p, q):
+        segs.setdefault(p, []).append(q)
+        segs.setdefault(q, []).append(p)
+
+    for j in range(ny - 1):
+        row0, row1 = mask[j], mask[j + 1]
+        for i in range(nx - 1):
+            code = (int(row0[i]) + 2 * int(row0[i + 1]) + 4 * int(row1[i + 1])
+                    + 8 * int(row1[i]))
+            if code == 0 or code == 15:
+                continue
+            B = (2 * i + 1, 2 * j)
+            R = (2 * i + 2, 2 * j + 1)
+            T = (2 * i + 1, 2 * j + 2)
+            L = (2 * i, 2 * j + 1)
+            if code in (1, 14):
+                _add(B, L)
+            elif code in (2, 13):
+                _add(B, R)
+            elif code in (3, 12):
+                _add(L, R)
+            elif code in (4, 11):
+                _add(R, T)
+            elif code in (6, 9):
+                _add(B, T)
+            elif code in (7, 8):
+                _add(L, T)
+            elif code == 5:   # BL+TR: срезать углы BR и TL
+                _add(B, R)
+                _add(L, T)
+            elif code == 10:  # BR+TL: срезать углы BL и TR
+                _add(B, L)
+                _add(R, T)
+    loops = []
+    used = set()
+    for p in list(segs.keys()):
+        for q in segs[p]:
+            key = (p, q) if p < q else (q, p)
+            if key in used:
+                continue
+            loop = [p, q]
+            used.add(key)
+            prev, cur = p, q
+            while cur != loop[0]:
+                nxt = None
+                for nb in segs[cur]:
+                    k2 = (cur, nb) if cur < nb else (nb, cur)
+                    if k2 not in used and nb != prev:
+                        nxt = nb
+                        used.add(k2)
+                        break
+                if nxt is None:
+                    break
+                loop.append(nxt)
+                prev, cur = cur, nxt
+            if len(loop) >= 4 and loop[-1] == loop[0]:
+                loops.append(loop[:-1])
+    return loops
+
+
+def _simplify_closed(poly, eps):
+    """Упрощение замкнутого контура Дугласом–Пекером (eps, мм); стартовая точка закреплена."""
+    n = len(poly)
+    if n <= 4:
+        return list(poly)
+    P = np.asarray(list(poly) + [poly[0]], dtype=np.float64)
+    keep = np.zeros(len(P), dtype=bool)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(P) - 1)]
+    while stack:
+        a, b = stack.pop()
+        if b - a < 2:
+            continue
+        pa, pb = P[a], P[b]
+        ab = pb - pa
+        L = float(np.hypot(ab[0], ab[1]))
+        seg = P[a + 1:b]
+        if L < 1e-12:
+            d = np.hypot(seg[:, 0] - pa[0], seg[:, 1] - pa[1])
+        else:
+            d = np.abs((seg[:, 0] - pa[0]) * ab[1] - (seg[:, 1] - pa[1]) * ab[0]) / L
+        k = int(np.argmax(d))
+        if d[k] > eps:
+            m = a + 1 + k
+            keep[m] = True
+            stack.append((a, m))
+            stack.append((m, b))
+    out = [tuple(P[i]) for i in np.where(keep)[0][:-1]]
+    return out if len(out) >= 3 else list(poly)
+
+
+def _pit_polygons(tex01):
+    """v22: контуры ямок пластины. Блюр -> порог TEXTURE_THR -> компоненты (8-связность) ->
+    фильтр: площадь >= TEXTURE_MIN_PIT_MM2, целиком вне полосы рамки (s_ring >= 11.5)
+    и >= 0.5 мм от кромки пластины -> marching squares -> упрощение до ~0.5 мм шага.
+    Возвращает список полигонов (мм, координаты дырки)."""
+    blur = _blurred_tex01(tex01)
+    mask = blur < TEXTURE_THR
+    lab, ncomp = label(mask, structure=np.ones((3, 3), dtype=int))
+    ny, nx = tex01.shape
+    xs = np.arange(nx) * TEXTURE_GRID_STEP
+    ys = np.arange(ny) * TEXTURE_GRID_STEP
+    X, Y = np.meshgrid(xs, ys)
+    P = np.column_stack([X.ravel(), Y.ravel()])
+    s_ring = _frame_ring_d(P).reshape(ny, nx)
+    cx, cy = LID_W / 2.0, LID_H / 2.0
+    sdf = _rect_sdf_points(P, cx - PLATE_W / 2.0, cx + PLATE_W / 2.0,
+                           cy - PLATE_H / 2.0, cy + PLATE_H / 2.0, CORNER_R).reshape(ny, nx)
+    min_tex = int(np.ceil(TEXTURE_MIN_PIT_MM2 / TEXTURE_GRID_STEP ** 2))
+    objs = find_objects(lab)
+    polys = []
+    for cid in range(1, ncomp + 1):
+        sl = objs[cid - 1]
+        if sl is None:
+            continue
+        sub_lab = lab[sl]
+        sel = sub_lab == cid
+        if int(sel.sum()) < min_tex:
+            continue
+        if float(s_ring[sl][sel].min()) < 11.5:
+            continue
+        if float(sdf[sl][sel].min()) < 0.5:
+            continue
+        comp = np.pad(binary_fill_holes(sel), 1)
+        loops = _marching_squares_loops(comp)
+        best, best_a = None, -1.0
+        for lp in loops:
+            pts2 = [((sl[1].start - 1) * TEXTURE_GRID_STEP + ix2 * 0.5 * TEXTURE_GRID_STEP,
+                     (sl[0].start - 1) * TEXTURE_GRID_STEP + iy2 * 0.5 * TEXTURE_GRID_STEP)
+                    for (ix2, iy2) in lp]
+            a2 = 0.0
+            for k in range(len(pts2)):
+                x1, y1 = pts2[k]
+                x2, y2 = pts2[(k + 1) % len(pts2)]
+                a2 += x1 * y2 - x2 * y1
+            if abs(a2) > best_a:
+                best_a, best = abs(a2), pts2
+        if best is None or len(best) < 3:
+            continue
+        simp = _simplify_closed(best, 0.2)
+        if len(simp) >= 3:
+            polys.append(simp)
+    return polys
+
+
+def _pit_prism_manifold(poly_xy, z0=-PLATE_RELIEF, z1=0.5):
+    """Призма ямки: полигон (мм) × z0..z1, капы — earcut (_earclip_poly), стенки вертикальные."""
+    P = [(float(x), float(y)) for x, y in poly_xy]
+    _a2 = sum(P[i][0] * P[(i + 1) % len(P)][1] - P[(i + 1) % len(P)][0] * P[i][1]
+              for i in range(len(P)))
+    if _a2 < 0:
+        P.reverse()  # стенки ниже построены для CCW-обхода
+    n = len(P)
+    verts = [(x, y, z0) for x, y in P] + [(x, y, z1) for x, y in P]
+    faces = []
+    for a, b, c in _earclip_poly(P):
+        faces.append((a + n, b + n, c + n))  # верх, нормаль +z
+        faces.append((a, c, b))              # низ, нормаль -z
+    for k in range(n):
+        k2 = (k + 1) % n
+        faces.append((k, k2, n + k2))
+        faces.append((k, n + k2, n + k))
+    tm = trimesh.Trimesh(vertices=np.array(verts), faces=np.array(faces), process=False)
+    if tm.volume < 0:
+        tm.invert()
+    return Manifold(Mesh(vert_properties=tm.vertices.astype(np.float32),
+                         tri_verts=tm.faces.astype(np.uint32)))
+
 def build_plate_solid(tex01):
-    """Деталь 1: пластина 118.8x163.35 по центру дырки, толщина 2.0 (тыл z=-2.0,
-    пики рельефа z=0, впадины z=-1.0). Heightfield-solid с шагом TEXTURE_GRID_STEP."""
+    """Деталь 1 (v22, два уровня): база-призма 118.8x163.35 (z -2..0) минус union призм ямок
+    (контуры _pit_polygons: блюр, порог TEXTURE_THR, фильтр площади/рамки/кромки; призмы
+    z -1.0..+0.5, капы earcut). Уровни ровно два: фон/пики z=0, дно ямок z=-1.0.
+    Дно (z=-2) — fan-кап призмы по контуру (~130 tris вместо сетки)."""
     cx, cy = LID_W / 2.0, LID_H / 2.0
     x0, x1 = cx - PLATE_W / 2.0, cx + PLATE_W / 2.0
     y0, y1 = cy - PLATE_H / 2.0, cy + PLATE_H / 2.0
-    step = TEXTURE_GRID_STEP
-    nx = int(round(PLATE_W / step)) + 1
-    ny = int(round(PLATE_H / step)) + 1
-    xs = np.linspace(x0, x1, nx)
-    ys = np.linspace(y0, y1, ny)
-    X, Y = np.meshgrid(xs, ys)
-    dgrid = _rect_sdf_points(np.column_stack([X.ravel(), Y.ravel()]), x0, x1, y0, y1, CORNER_R).reshape(X.shape)
-    gpts = np.column_stack([X[dgrid >= 0.0], Y[dgrid >= 0.0]])
     bpoly = rounded_rect_right_corners(x0, x1, y0, y1, CORNER_R)
-    bpts = []
-    nb = len(bpoly)
-    for k in range(nb):
-        p = np.array(bpoly[k], dtype=np.float64)
-        q = np.array(bpoly[(k + 1) % nb], dtype=np.float64)
-        seg = float(np.hypot(*(q - p)))
-        m = max(1, int(np.ceil(seg / 0.75)))
-        for i in range(m):
-            bpts.append(p + (q - p) * (i / m))
-    pts = np.vstack([gpts, np.array(bpts)])
-    _, idx = np.unique(np.round(pts, 4), axis=0, return_index=True)
-    pts = pts[np.sort(idx)]
-    simp = Delaunay(pts).simplices.copy()
-    p0, p1, p2 = pts[simp[:, 0]], pts[simp[:, 1]], pts[simp[:, 2]]
-    area2 = ((p1[:, 0] - p0[:, 0]) * (p2[:, 1] - p0[:, 1])
-             - (p1[:, 1] - p0[:, 1]) * (p2[:, 0] - p0[:, 0]))
-    flip = area2 < 0
-    simp[flip] = simp[flip][:, [0, 2, 1]]
-    cent = pts[simp].mean(axis=1)
-    keep = (_rect_sdf_points(cent, x0, x1, y0, y1, CORNER_R) >= -0.05) & (np.abs(area2) > 1e-9)
-    simp = simp[keep]
-    s_tex = _sample_tex01(tex01, pts[:, 0], pts[:, 1])
-    s_min, s_max = float(s_tex.min()), float(s_tex.max())
-    z_top = (s_tex - s_max) / max(s_max - s_min, 1e-9) * PLATE_RELIEF  # пики z=0, впадины z=-1.0
-    z_bot = np.full(len(pts), -DETAIL_PLATE_T)
-    npts = len(pts)
-    verts = np.vstack([np.column_stack([pts, z_top]), np.column_stack([pts, z_bot])])
-    faces = [tuple(t) for t in simp]
-    faces += [(a + npts, c + npts, b + npts) for a, b, c in simp]
-    edge_count, edge_dir = {}, {}
-    for a, b, c in simp:
-        for p, q in ((a, b), (b, c), (c, a)):
-            key = (min(p, q), max(p, q))
-            edge_count[key] = edge_count.get(key, 0) + 1
-            edge_dir[key] = (p, q)
-    for key, cnt in edge_count.items():
-        if cnt != 1:
-            continue
-        p, q = edge_dir[key]
-        faces.append((p, p + npts, q + npts))
-        faces.append((p, q + npts, q))
-    tm = trimesh.Trimesh(vertices=verts, faces=np.array(faces), process=False)
-    if tm.volume < 0:
-        tm.invert()
-    return tm
+    base = prism_manifold(bpoly, EX, EY, EZ, -DETAIL_PLATE_T, 0.0)
+    polys = _pit_polygons(tex01)
+    print(f"v22: ямок после фильтра: {len(polys)}")
+    if polys:
+        pits = None
+        skipped = 0
+        for poly in polys:
+            pm = _pit_prism_manifold(poly)
+            _tm = _manifold_to_tm(pm)
+            if not _tm.is_watertight or not (_tm.volume > 0):
+                skipped += 1  # вырожденный контур (earcut не сошёлся) — ямку пропускаем
+                continue
+            pits = pm if pits is None else pits + pm
+        if skipped:
+            print(f"v22: пропущено вырожденных ямок: {skipped}")
+        if pits is not None:
+            base = base - pits
+    return _manifold_to_tm(base)
+
 
 def build_plate_combined_solid(tex01):
-    """Пластина для объединённой модели: рельеф срезан в плоскость z=0 под пятном рамки
-    (кольцевая координата s<10 от внешней кромки рамки), снаружи подножия амплитуда
-    плавно нарастает smoothstep на 1.5 мм (у линии подножия плоскость 0, дальше полная
-    фактура) — рельефа под рамкой нет, стык без ступеньки."""
-    cx, cy = LID_W / 2.0, LID_H / 2.0
-    x0, x1 = cx - PLATE_W / 2.0, cx + PLATE_W / 2.0
-    y0, y1 = cy - PLATE_H / 2.0, cy + PLATE_H / 2.0
-    step = TEXTURE_GRID_STEP
-    nx = int(round(PLATE_W / step)) + 1
-    ny = int(round(PLATE_H / step)) + 1
-    xs = np.linspace(x0, x1, nx)
-    ys = np.linspace(y0, y1, ny)
-    X, Y = np.meshgrid(xs, ys)
-    dgrid = _rect_sdf_points(np.column_stack([X.ravel(), Y.ravel()]), x0, x1, y0, y1, CORNER_R).reshape(X.shape)
-    gpts = np.column_stack([X[dgrid >= 0.0], Y[dgrid >= 0.0]])
-    bpoly = rounded_rect_right_corners(x0, x1, y0, y1, CORNER_R)
-    bpts = []
-    nb = len(bpoly)
-    for k in range(nb):
-        p = np.array(bpoly[k], dtype=np.float64)
-        q = np.array(bpoly[(k + 1) % nb], dtype=np.float64)
-        seg = float(np.hypot(*(q - p)))
-        m = max(1, int(np.ceil(seg / 0.75)))
-        for i in range(m):
-            bpts.append(p + (q - p) * (i / m))
-    pts = np.vstack([gpts, np.array(bpts)])
-    _, idx = np.unique(np.round(pts, 4), axis=0, return_index=True)
-    pts = pts[np.sort(idx)]
-    simp = Delaunay(pts).simplices.copy()
-    p0, p1, p2 = pts[simp[:, 0]], pts[simp[:, 1]], pts[simp[:, 2]]
-    area2 = ((p1[:, 0] - p0[:, 0]) * (p2[:, 1] - p0[:, 1])
-             - (p1[:, 1] - p0[:, 1]) * (p2[:, 0] - p0[:, 0]))
-    flip = area2 < 0
-    simp[flip] = simp[flip][:, [0, 2, 1]]
-    cent = pts[simp].mean(axis=1)
-    keep = (_rect_sdf_points(cent, x0, x1, y0, y1, CORNER_R) >= -0.05) & (np.abs(area2) > 1e-9)
-    simp = simp[keep]
-    s_tex = _sample_tex01(tex01, pts[:, 0], pts[:, 1])
-    s_min, s_max = float(s_tex.min()), float(s_tex.max())
-    z_top = (s_tex - s_max) / max(s_max - s_min, 1e-9) * PLATE_RELIEF
-    s_ring = _frame_ring_d(pts)
-    fade = smoothstep(np.clip((s_ring - FRAME_BAND) / 1.5, 0.0, 1.0))
-    z_top = z_top * fade
-    z_bot = np.full(len(pts), -DETAIL_PLATE_T)
-    npts = len(pts)
-    verts = np.vstack([np.column_stack([pts, z_top]), np.column_stack([pts, z_bot])])
-    faces = [tuple(t) for t in simp]
-    faces += [(a + npts, c + npts, b + npts) for a, b, c in simp]
-    edge_count, edge_dir = {}, {}
-    for a, b, c in simp:
-        for p, q in ((a, b), (b, c), (c, a)):
-            key = (min(p, q), max(p, q))
-            edge_count[key] = edge_count.get(key, 0) + 1
-            edge_dir[key] = (p, q)
-    for key, cnt in edge_count.items():
-        if cnt != 1:
-            continue
-        p, q = edge_dir[key]
-        faces.append((p, p + npts, q + npts))
-        faces.append((p, q + npts, q))
-    tm = trimesh.Trimesh(vertices=verts, faces=np.array(faces), process=False)
-    if tm.volume < 0:
-        tm.invert()
-    return tm
+    """Пластина для объединённой модели (v22): та же двух-уровневая пластина — ямки под
+    рамкой уже отброшены фильтром s_ring < 11.5 в _pit_polygons, поэтому под пятном рамки
+    плоскость z=0, а ближайшая ямка не ближе 1.5 мм от линии подножия (s=10): стык чистый."""
+    return build_plate_solid(tex01)
 
 
 def _frame_profile_sz():
@@ -1071,21 +1162,21 @@ def _frame_profile_sz():
     (выпуклая, затем вогнутая) -> подножие z=0. Касательная непрерывность везде."""
     R = FRAME_HGT
     prof = []
-    for k in range(121):  # внешняя кромка: четверть-окружность, центр (2.0, 0), шаг 0.75°
-        phi = np.radians(90.0 * k / 120.0)
+    for k in range(61):  # внешняя кромка: четверть-окружность, центр (2.0, 0), шаг 1.5° (v22: разрежено)
+        phi = np.radians(90.0 * k / 60.0)
         prof.append((R - R * float(np.cos(phi)), R * float(np.sin(phi))))
     s_crest = FRAME_BAND - _wave_run  # конец плоского гребня (s=5.67), подножие при s=10
     prof.append((s_crest, R))
     th = np.radians(WAVE_ANG)
     s_inf = s_crest + WAVE_R * float(np.sin(th))
     z_inf = R - WAVE_R * float(np.cos(th))
-    for k in range(1, 21):  # выпуклая дуга: центр (s_crest, 0), точка (s_crest+R sin a, R cos a), шаг 3°
-        a = th * k / 20.0
+    for k in range(1, 11):  # выпуклая дуга: центр (s_crest, 0), точка (s_crest+R sin a, R cos a), шаг 6° (v22)
+        a = th * k / 10.0
         prof.append((s_crest + WAVE_R * float(np.sin(a)), WAVE_R * float(np.cos(a))))
     s_foot = s_inf + float(np.sqrt(max(WAVE_R ** 2 - (R - z_inf) ** 2, 0.0)))
     psi_inf = np.degrees(np.arctan2(z_inf - R, s_inf - s_foot))  # угол точки перегиба от центра вогнутой дуги
-    for k in range(1, 21):  # вогнутая дуга: центр (s_foot, R), угол psi_inf -> -90, шаг 3°
-        psi = np.radians(psi_inf + (-90.0 - psi_inf) * k / 20.0)
+    for k in range(1, 11):  # вогнутая дуга: центр (s_foot, R), угол psi_inf -> -90, шаг 6° (v22)
+        psi = np.radians(psi_inf + (-90.0 - psi_inf) * k / 10.0)
         prof.append((s_foot + WAVE_R * float(np.cos(psi)), R + WAVE_R * float(np.sin(psi))))
     return prof
 
@@ -1118,11 +1209,11 @@ def _frame_ring_pts(s_off):
             a = np.radians(a1 + (a2 - a1) * i / n)
             pts.append((oc[0] + r * float(np.cos(a)), oc[1] + r * float(np.sin(a))))
 
-    _seg((x0, yt), (oc_t[0], yt), 90)
-    _arc(oc_t, 90.0, 0.0, 72)
-    _seg((xr, oc_t[1]), (xr, oc_b[1]), 120)
-    _arc(oc_b, 0.0, -90.0, 72)
-    _seg((oc_b[0], yb), (x0, yb), 90)
+    _seg((x0, yt), (oc_t[0], yt), 45)  # v22: кольца разрежены вдвое (45/36/60/36/45)
+    _arc(oc_t, 90.0, 0.0, 36)
+    _seg((xr, oc_t[1]), (xr, oc_b[1]), 60)
+    _arc(oc_b, 0.0, -90.0, 36)
+    _seg((oc_b[0], yb), (x0, yb), 45)
     pts.append((x0, yb))
     return np.array(pts, dtype=np.float64)
 
@@ -1270,11 +1361,11 @@ def _frame_clip_manifold(tex01, extended):
     s_foot = prof[-1][0]
     s_max = s_foot
     x0, x1, y0, y1 = FRAME_X0, FRAME_X1, FRAME_Y0, FRAME_Y1
-    step = FLANGE_GRID_STEP
+    step = 0.5  # v22: шаг клипа фактуры рамки 0.5 мм (было FLANGE_GRID_STEP=0.3)
     nx = int(round(FRAME_W / step)) + 1
     ny = int(round(FRAME_H / step)) + 1
-    xs = np.linspace(x0, x1, nx)
-    ys = np.linspace(y0, y1, ny)
+    xs = np.arange(x0 + 0.25, x1, step)  # v22: сетка сдвинута на полшага — пересечения
+    ys = np.arange(y0 + 0.25, y1, step)  # клипа не ложатся на вершины тела (без касаний)
     X, Y = np.meshgrid(xs, ys)
     Pgrid = np.column_stack([X.ravel(), Y.ravel()])
     keep_g = ((_rect_sdf_points(Pgrid, x0, x1, y0, y1, FRAME_R_OUT) >= 0.0)
@@ -1307,9 +1398,8 @@ def _frame_clip_manifold(tex01, extended):
     simp = simp[keep]
     s_pts = _frame_ring_d(pts)
     base = _frame_base_z(s_pts)
-    h_raw = _sample_tex01(tex01, pts[:, 0], pts[:, 1])
-    h_min, h_max = float(h_raw.min()), float(h_raw.max())
-    h = (h_raw - h_min) / max(h_max - h_min, 1e-9)
+    h_raw = _sample_tex01(_blurred_tex01(tex01), pts[:, 0], pts[:, 1])
+    h = (h_raw >= TEXTURE_THR).astype(np.float64)  # v22: два уровня {0,1}, тот же порог/блюр, что на пластине
     # Пик на гребне: максимальная точка плоского гребня — ровно на номинале (zmax=2.0).
     crest = base >= FRAME_HGT - 1e-9
     if np.any(crest):
