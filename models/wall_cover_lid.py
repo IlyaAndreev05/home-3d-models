@@ -75,13 +75,13 @@ Bbox 119.5x164x~6.5.
    внешний контур — углы R10 с теми же центрами C_TR/C_BR, что у пластины (R5), концентрично;
    полосы справа/сверху/снизу до левого края пластины (x=0.6). Полоса 10 мм: 5 мм наружу от
    кромки пластины (на стену вокруг дырки) + 5 мм нахлёст на пластину. Профиль: внешняя
-   четверть R2.5, плоский гребень z=2.5 (3.17 мм, s 2.5..5.67), волна R2.5/R2.5 по 60° к
+   четверть R2.0, плоский гребень z=2.0 (4.54 мм, s 2.0..6.536), волна R2.0/R2.0 по 60° к
    подножию z=0 при s=10 (в углах подножие сходится в точку центра C). Лофт по контуру
    (кольца R10-s до s=9.5, дальше R0.5 с уходящими центрами) без пересечений. Фактура —
    та же карта высот, глубина 1.0 мм (пики на номинале волны, впадины на 1.0 ниже; у внешней
    кромки амплитуда гасится пропорционально высоте профиля; в объединённой — непрерывна
    через стык с пластиной).
- - Деталь 3 (wall_cover_combined.stl): union деталей 1+2, bbox 123.8x173.35x4.5.
+ - Деталь 3 (wall_cover_combined.stl): union деталей 1+2, bbox 123.8x173.35x4.0.
 
 Ориентация экспорта (печать): задняя сторона вниз на стол (z=0),
 фактура сверху. Плоский вариант: bbox ~120 x 165 x 8.1 мм; flange: ~119.5 x 164 x 6.5 мм.
@@ -867,12 +867,12 @@ FRAME_X0, FRAME_X1 = 0.6, 124.4
 FRAME_Y0, FRAME_Y1 = -4.175, 169.175
 FRAME_R_OUT = 10.0     # внешний угол рамки R10, концентрично пластине R5 (центры C_TR/C_BR)
 FRAME_BAND = 10.0      # ширина полосы: внешняя кромка -> подножие волны (s=10)
-FRAME_HGT = 2.5        # высота гребня рамки над z=0
-WAVE_R = 2.5           # радиусы дуг внутренней волны
+FRAME_HGT = 2.0        # высота гребня рамки над z=0 (толщина рамки 2.0 мм)
+WAVE_R = 2.0           # радиусы дуг волны и внешней четверти
 WAVE_ANG = 60.0        # угол каждой дуги волны, градусы
 _wave_run = (WAVE_R * np.sin(np.radians(WAVE_ANG))
              + np.sqrt(WAVE_R ** 2 - (FRAME_HGT - WAVE_R * np.cos(np.radians(WAVE_ANG))) ** 2))
-FRAME_CREST = FRAME_BAND - FRAME_HGT - _wave_run  # плоский гребень: s от 2.5 до 5.67 (3.17 мм)
+FRAME_CREST = FRAME_BAND - FRAME_HGT - _wave_run  # плоский гребень: s от 2.0 до 6.536 (4.54 мм)
 
 
 def _rect_sdf_points(P, x0, x1, y0, y1, r):
@@ -998,14 +998,80 @@ def build_plate_solid(tex01):
         tm.invert()
     return tm
 
+def build_plate_combined_solid(tex01):
+    """Пластина для объединённой модели: рельеф срезан в плоскость z=0 под пятном рамки
+    (кольцевая координата s<10 от внешней кромки рамки), снаружи подножия амплитуда
+    плавно нарастает smoothstep на 1.5 мм (у линии подножия плоскость 0, дальше полная
+    фактура) — рельефа под рамкой нет, стык без ступеньки."""
+    cx, cy = LID_W / 2.0, LID_H / 2.0
+    x0, x1 = cx - PLATE_W / 2.0, cx + PLATE_W / 2.0
+    y0, y1 = cy - PLATE_H / 2.0, cy + PLATE_H / 2.0
+    step = TEXTURE_GRID_STEP
+    nx = int(round(PLATE_W / step)) + 1
+    ny = int(round(PLATE_H / step)) + 1
+    xs = np.linspace(x0, x1, nx)
+    ys = np.linspace(y0, y1, ny)
+    X, Y = np.meshgrid(xs, ys)
+    dgrid = _rect_sdf_points(np.column_stack([X.ravel(), Y.ravel()]), x0, x1, y0, y1, CORNER_R).reshape(X.shape)
+    gpts = np.column_stack([X[dgrid >= 0.0], Y[dgrid >= 0.0]])
+    bpoly = rounded_rect_right_corners(x0, x1, y0, y1, CORNER_R)
+    bpts = []
+    nb = len(bpoly)
+    for k in range(nb):
+        p = np.array(bpoly[k], dtype=np.float64)
+        q = np.array(bpoly[(k + 1) % nb], dtype=np.float64)
+        seg = float(np.hypot(*(q - p)))
+        m = max(1, int(np.ceil(seg / 0.75)))
+        for i in range(m):
+            bpts.append(p + (q - p) * (i / m))
+    pts = np.vstack([gpts, np.array(bpts)])
+    _, idx = np.unique(np.round(pts, 4), axis=0, return_index=True)
+    pts = pts[np.sort(idx)]
+    simp = Delaunay(pts).simplices.copy()
+    p0, p1, p2 = pts[simp[:, 0]], pts[simp[:, 1]], pts[simp[:, 2]]
+    area2 = ((p1[:, 0] - p0[:, 0]) * (p2[:, 1] - p0[:, 1])
+             - (p1[:, 1] - p0[:, 1]) * (p2[:, 0] - p0[:, 0]))
+    flip = area2 < 0
+    simp[flip] = simp[flip][:, [0, 2, 1]]
+    cent = pts[simp].mean(axis=1)
+    keep = (_rect_sdf_points(cent, x0, x1, y0, y1, CORNER_R) >= -0.05) & (np.abs(area2) > 1e-9)
+    simp = simp[keep]
+    s_tex = _sample_tex01(tex01, pts[:, 0], pts[:, 1])
+    s_min, s_max = float(s_tex.min()), float(s_tex.max())
+    z_top = (s_tex - s_max) / max(s_max - s_min, 1e-9) * PLATE_RELIEF
+    s_ring = _frame_ring_d(pts)
+    fade = smoothstep(np.clip((s_ring - FRAME_BAND) / 1.5, 0.0, 1.0))
+    z_top = z_top * fade
+    z_bot = np.full(len(pts), -DETAIL_PLATE_T)
+    npts = len(pts)
+    verts = np.vstack([np.column_stack([pts, z_top]), np.column_stack([pts, z_bot])])
+    faces = [tuple(t) for t in simp]
+    faces += [(a + npts, c + npts, b + npts) for a, b, c in simp]
+    edge_count, edge_dir = {}, {}
+    for a, b, c in simp:
+        for p, q in ((a, b), (b, c), (c, a)):
+            key = (min(p, q), max(p, q))
+            edge_count[key] = edge_count.get(key, 0) + 1
+            edge_dir[key] = (p, q)
+    for key, cnt in edge_count.items():
+        if cnt != 1:
+            continue
+        p, q = edge_dir[key]
+        faces.append((p, p + npts, q + npts))
+        faces.append((p, q + npts, q))
+    tm = trimesh.Trimesh(vertices=verts, faces=np.array(faces), process=False)
+    if tm.volume < 0:
+        tm.invert()
+    return tm
+
 
 def _frame_profile_sz():
     """Поперечный профиль рамки (s внутрь от внешнего края, z вверх от z=0):
-    четверть R2.5 -> плоский гребень z=2.5 (1.0 мм) -> волна R2.5/R2.5 по 60°
+    четверть R2.0 -> плоский гребень z=2.0 (4.54 мм) -> волна R2.0/R2.0 по 60°
     (выпуклая, затем вогнутая) -> подножие z=0. Касательная непрерывность везде."""
     R = FRAME_HGT
     prof = []
-    for k in range(121):  # внешняя кромка: четверть-окружность, центр (2.5, 0), шаг 0.75°
+    for k in range(121):  # внешняя кромка: четверть-окружность, центр (2.0, 0), шаг 0.75°
         phi = np.radians(90.0 * k / 120.0)
         prof.append((R - R * float(np.cos(phi)), R * float(np.sin(phi))))
     s_crest = FRAME_BAND - _wave_run  # конец плоского гребня (s=5.67), подножие при s=10
@@ -1061,9 +1127,13 @@ def _frame_ring_pts(s_off):
     return np.array(pts, dtype=np.float64)
 
 
-def build_frame_manifold(dz=0.0):
+def build_frame_manifold(dz=0.0, bottom_z=None):
     """Деталь 2: рамка-«волна» лофтом по контуру (верх — профиль волны, низ плоский z=dz).
-    Полосы справа/сверху/снизу; верхняя и нижняя идут до левого края (x=x0)."""
+    Полосы справа/сверху/снизу; верхняя и нижняя идут до левого края (x=x0).
+    bottom_z ниже dz — тело продлено вниз до bottom_z (стенки по внешнему контуру и
+    подножию, низ на bottom_z): для объединённой модели (склейка с пластиной)."""
+    if bottom_z is None:
+        bottom_z = dz
     prof = _frame_profile_sz()
     nst = len(prof)
     rings = [_frame_ring_pts(s) for s, _ in prof]
@@ -1081,20 +1151,48 @@ def build_frame_manifold(dz=0.0):
             d = (i + 1) * nring + k
             faces.append((a, c, b))
             faces.append((a, d, c))
-    # Низ: плоский z=dz — полоса квадов между внешним кольцом (станция 0) и внутренним
-    # (последняя станция), та же параметризация колец (watertight по построению).
     last = (nst - 1) * nring
-    for k in range(nring - 1):
-        a, b = k, k + 1
-        c, d = last + k + 1, last + k
-        faces.append((a, b, c))
-        faces.append((a, c, d))
-    # Торцы у левых концов верхней/нижней полос (плоскость x=x0, профиль в (y,z)).
-    for kk in (0, nring - 1):
-        cap = [i * nring + kk for i in range(nst)]
-        poly2d = [(verts[g][1], verts[g][2]) for g in cap]
-        for a, b, c in _earclip_poly(poly2d):
-            faces.append((cap[a], cap[c], cap[b]))
+    if bottom_z < dz - 1e-12:
+        # Продление вниз: нижние кольца на bottom_z, стенки по внешнему контуру и
+        # подножию, низ — полоса между нижними кольцами.
+        bot0 = len(verts)
+        for (x, y) in rings[0]:
+            verts.append((x, y, bottom_z))
+        botM = len(verts)
+        for (x, y) in rings[-1]:
+            verts.append((x, y, bottom_z))
+        for k in range(nring - 1):  # внешняя стенка: нижнее кольцо -> станция 0
+            a, b, c, d = bot0 + k, bot0 + k + 1, k + 1, k
+            faces.append((a, c, b))
+            faces.append((a, d, c))
+        for k in range(nring - 1):  # внутренняя стенка: последняя станция -> нижнее кольцо
+            a, b, c, d = last + k, last + k + 1, botM + k + 1, botM + k
+            faces.append((a, c, b))
+            faces.append((a, d, c))
+        for k in range(nring - 1):  # низ на bottom_z
+            a, b = bot0 + k, bot0 + k + 1
+            c, d = botM + k + 1, botM + k
+            faces.append((a, b, c))
+            faces.append((a, c, d))
+        for kk in (0, nring - 1):  # торцы с нижними углами
+            cap = [i * nring + kk for i in range(nst)] + [botM + kk, bot0 + kk]
+            poly2d = [(verts[g][1], verts[g][2]) for g in cap]
+            for a, b, c in _earclip_poly(poly2d):
+                faces.append((cap[a], cap[c], cap[b]))
+    else:
+        # Низ: плоский z=dz — полоса квадов между внешним кольцом (станция 0) и внутренним
+        # (последняя станция), та же параметризация колец (watertight по построению).
+        for k in range(nring - 1):
+            a, b = k, k + 1
+            c, d = last + k + 1, last + k
+            faces.append((a, b, c))
+            faces.append((a, c, d))
+        # Торцы у левых концов верхней/нижней полос (плоскость x=x0, профиль в (y,z)).
+        for kk in (0, nring - 1):
+            cap = [i * nring + kk for i in range(nst)]
+            poly2d = [(verts[g][1], verts[g][2]) for g in cap]
+            for a, b, c in _earclip_poly(poly2d):
+                faces.append((cap[a], cap[c], cap[b]))
     tm = trimesh.Trimesh(vertices=np.array(verts, dtype=np.float64),
                          faces=np.array(faces, dtype=np.int64), process=False)
     if tm.volume < 0:
@@ -1142,7 +1240,7 @@ def _frame_ring_d(P):
 
 def _frame_base_z(s):
     """Высота верха тела рамки по профилю волны как функция s (расстояния от внешнего края):
-    четверть R2.5 -> гребень 2.5 -> волна R2.5/R2.5 по 60° -> подножие 0 при s>=7.83."""
+    четверть R2.0 -> гребень 2.0 -> волна R2.0/R2.0 по 60° -> подножие 0 при s>=10."""
     s = np.asarray(s, dtype=np.float64)
     R = FRAME_HGT
     s_crest = FRAME_BAND - _wave_run
@@ -1165,10 +1263,9 @@ def _frame_clip_manifold(tex01, extended):
     """Клип фактуры рамки: heightfield-solid (верх — текстурированная поверхность
     база−(1−h)·амплитуда, низ z=-0.1); пересечение с телом рамки вырезает впадины
     (пики на номинале). Та же карта высот и глубина 1.0 мм, что на пластине.
-    Отдельная деталь (extended=False): амплитуда min(1, база) — гашение у внешней
-    кромки и у подножия, верх не ниже z=0. Объединённая (extended=True): гашение
-    только у внешней кромки, у подножия полная амплитуда — фактура непрерывна
-    через стык волна→пластина."""
+    Амплитуда min(1, база) в обоих вариантах — гашение у внешней кромки и у подножия,
+    верх не ниже z=0. Объединённая (extended=True): низ клипа z=-1.1 (тело рамки
+    продлено до z=-1.0, пересечение не срезает продление)."""
     prof = _frame_profile_sz()
     s_foot = prof[-1][0]
     s_max = s_foot
@@ -1213,16 +1310,13 @@ def _frame_clip_manifold(tex01, extended):
     h_raw = _sample_tex01(tex01, pts[:, 0], pts[:, 1])
     h_min, h_max = float(h_raw.min()), float(h_raw.max())
     h = (h_raw - h_min) / max(h_max - h_min, 1e-9)
-    # Пик на гребне: максимальная точка плоского гребня — ровно на номинале (zmax=2.5).
+    # Пик на гребне: максимальная точка плоского гребня — ровно на номинале (zmax=2.0).
     crest = base >= FRAME_HGT - 1e-9
     if np.any(crest):
         h[int(np.argmax(np.where(crest, h, -1.0)))] = 1.0
-    if extended:
-        amp = np.where(s_pts < FRAME_HGT, np.minimum(1.0, base), 1.0)
-    else:
-        amp = np.minimum(1.0, base)
+    amp = np.minimum(1.0, base)
     z_top = base - (1.0 - h) * amp * PLATE_RELIEF + 0.02  # +0.02: без совпадающих граней с телом на пиках
-    z_bot = np.full(len(pts), -0.1)
+    z_bot = np.full(len(pts), -1.1 if extended else -0.1)
     npts = len(pts)
     verts = np.vstack([np.column_stack([pts, z_top]), np.column_stack([pts, z_bot])])
     faces = [tuple(t) for t in simp]
@@ -1258,12 +1352,14 @@ def _manifold_to_tm(man):
 
 
 def build_combined_solid(tex01, frame_dz=0.0):
-    """Деталь 3: union текстурированных пластины и рамки (клип рамки в объединённой
-    версии без гашения у подножия — фактура непрерывна через стык волна→пластина)."""
-    plate_tm = build_plate_solid(tex01)
+    """Деталь 3: union пластины со срезанным под рамкой рельефом и продлённой вниз
+    до z=-1.0 рамки (перекрытие 1.0 мм с пластиной) — сплошная склейка без пустот
+    и без рельефа под рамкой. Видимая геометрия рамки сверху — как в отдельной детали."""
+    plate_tm = build_plate_combined_solid(tex01)
     plate = Manifold(Mesh(vert_properties=plate_tm.vertices.astype(np.float32),
                           tri_verts=plate_tm.faces.astype(np.uint32)))
-    frame = build_frame_manifold(dz=frame_dz) ^ _frame_clip_manifold(tex01, extended=True)
+    frame = (build_frame_manifold(dz=frame_dz, bottom_z=frame_dz - 1.0)
+             ^ _frame_clip_manifold(tex01, extended=True))
     return _manifold_to_tm(plate + frame)
 
 
