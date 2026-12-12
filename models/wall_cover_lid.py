@@ -67,12 +67,24 @@ CLEARANCE=0.5 мм справа/сверху/снизу от номинальн�
 всё обрезанное пересечением с призмой контура с зазором; плита фактуры шагом 0.3 мм по гладкой базе — верху тела по параметризации лофта (низ базы −0.05, верх +фактура +0.05).
 Bbox 119.5x164x~6.5.
 
+Новая конструкция (v17, две детали + объединённая):
+ - Деталь 1 (wall_cover_plate.stl): пластина 118.8x163.35 по центру дырки 120x165,
+   толщина 2.0 (тыл z=-2.0, пики рельефа z=0, впадины z=-1.0), та же карта высот,
+   глубина рельефа 1.0 мм. Правые углы R5, левый край прямой.
+ - Деталь 2 (wall_cover_frame.stl): рамка-«волна» 119.5x164.5 (зазор 0.25 мм от дырки),
+   полосы справа/сверху/снизу до левого края. Профиль: внешняя четверть R2.5,
+   плоский гребень z=2.5 (1.0 мм), волна R2.5/R2.5 по 60° к подножию z=0 на пластине;
+   лофт по контуру без пересечений. Гладкая, без фактуры.
+ - Деталь 3 (wall_cover_combined.stl): union деталей 1+2, bbox 119.5x164.5x4.5.
+
 Ориентация экспорта (печать): задняя сторона вниз на стол (z=0),
 фактура сверху. Плоский вариант: bbox ~120 x 165 x 8.1 мм; flange: ~119.5 x 164 x 6.5 мм.
+Пластина: тылом вниз; рамка: низом вниз; объединённая: тылом пластины вниз.
 
 Запуск (системный python3, нужны numpy, PIL, trimesh, manifold3d, scipy):
     python3 models/wall_cover_lid.py
 Выход: stl/wall_cover_lid.stl, stl/wall_cover_lid_flange.stl,
+stl/wall_cover_plate.stl, stl/wall_cover_frame.stl, stl/wall_cover_combined.stl,
 img/plaster_heightmap.png
 """
 
@@ -836,6 +848,265 @@ def build_flange_solid(tex01):
     return tm, max_above
 
 
+# ---------------------------------------------------------------------------
+# Новая конструкция (v17): деталь 1 — пластина с рельефом, деталь 2 — рамка-«волна»
+# ---------------------------------------------------------------------------
+PLATE_W = 118.8        # пластина: дырка 120x165 минус 1%
+PLATE_H = 163.35
+DETAIL_PLATE_T = 2.0   # толщина пластины детали 1: основание 1.0 + рельеф 1.0
+PLATE_RELIEF = 1.0     # глубина рельефа: пики z=0, впадины z=-1.0
+FRAME_W = 119.5        # рамка: зазор 0.25 мм с каждой стороны от дырки
+FRAME_H = 164.5
+FRAME_HGT = 2.5        # высота гребня рамки над z=0
+FRAME_CREST = 1.0      # плоский участок гребня (s от 2.5 до 3.5)
+WAVE_R = 2.5           # радиусы дуг внутренней волны
+WAVE_ANG = 60.0        # угол каждой дуги волны, градусы
+
+
+def _rect_sdf_points(P, x0, x1, y0, y1, r):
+    """SDF прямоугольника с правыми углами радиуса r (левые углы прямые)."""
+    x, y = P[:, 0], P[:, 1]
+    d = np.minimum(np.minimum(x - x0, x1 - x), np.minimum(y - y0, y1 - y))
+    for cy in (y0 + r, y1 - r):
+        in_corner = (x >= x1 - r) & ((y <= y0 + r) if cy == y0 + r else (y >= y1 - r))
+        d_arc = r - np.hypot(x - (x1 - r), y - cy)
+        d = np.where(in_corner, d_arc, d)
+    return d
+
+
+def _sample_tex01(tex01, px, py):
+    """Билинейный сэмпл карты высот tex01 в точке (px,py) мм (координаты дырки 120x165)."""
+    fx = np.clip(px / LID_W * (tex01.shape[1] - 1), 0, tex01.shape[1] - 1)
+    fy = np.clip(py / LID_H * (tex01.shape[0] - 1), 0, tex01.shape[0] - 1)
+    ix = np.floor(fx).astype(int)
+    iy = np.floor(fy).astype(int)
+    ix1 = np.minimum(ix + 1, tex01.shape[1] - 1)
+    iy1 = np.minimum(iy + 1, tex01.shape[0] - 1)
+    tx = fx - ix
+    ty = fy - iy
+    return ((tex01[iy, ix] * (1 - tx) + tex01[iy, ix1] * tx) * (1 - ty)
+            + (tex01[iy1, ix] * (1 - tx) + tex01[iy1, ix1] * tx) * ty)
+
+
+def _earclip_poly(poly):
+    """Триагуляция простого полигона ушным отсечением; индексы в исходный список."""
+    n = len(poly)
+    idx = list(range(n))
+    area2 = sum(poly[i][0] * poly[(i + 1) % n][1] - poly[(i + 1) % n][0] * poly[i][1] for i in range(n))
+    if area2 < 0:
+        idx.reverse()
+
+    def _cross(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+    def _in_tri(p, a, b, c):
+        return _cross(a, b, p) > 1e-12 and _cross(b, c, p) > 1e-12 and _cross(c, a, p) > 1e-12
+
+    tris = []
+    guard = 0
+    while len(idx) > 3 and guard < 100000:
+        guard += 1
+        clipped = False
+        for t in range(len(idx)):
+            i0, i1, i2 = idx[t - 1], idx[t], idx[(t + 1) % len(idx)]
+            a, b, c = poly[i0], poly[i1], poly[i2]
+            if _cross(a, b, c) <= 1e-12:
+                continue
+            if any(_in_tri(poly[j], a, b, c) for j in idx if j not in (i0, i1, i2)):
+                continue
+            tris.append((i0, i1, i2))
+            del idx[t]
+            clipped = True
+            break
+        if not clipped:
+            break
+    if len(idx) == 3:
+        tris.append(tuple(idx))
+    return tris
+
+
+def build_plate_solid(tex01):
+    """Деталь 1: пластина 118.8x163.35 по центру дырки, толщина 2.0 (тыл z=-2.0,
+    пики рельефа z=0, впадины z=-1.0). Heightfield-solid с шагом TEXTURE_GRID_STEP."""
+    cx, cy = LID_W / 2.0, LID_H / 2.0
+    x0, x1 = cx - PLATE_W / 2.0, cx + PLATE_W / 2.0
+    y0, y1 = cy - PLATE_H / 2.0, cy + PLATE_H / 2.0
+    step = TEXTURE_GRID_STEP
+    nx = int(round(PLATE_W / step)) + 1
+    ny = int(round(PLATE_H / step)) + 1
+    xs = np.linspace(x0, x1, nx)
+    ys = np.linspace(y0, y1, ny)
+    X, Y = np.meshgrid(xs, ys)
+    dgrid = _rect_sdf_points(np.column_stack([X.ravel(), Y.ravel()]), x0, x1, y0, y1, CORNER_R).reshape(X.shape)
+    gpts = np.column_stack([X[dgrid >= 0.0], Y[dgrid >= 0.0]])
+    bpoly = rounded_rect_right_corners(x0, x1, y0, y1, CORNER_R)
+    bpts = []
+    nb = len(bpoly)
+    for k in range(nb):
+        p = np.array(bpoly[k], dtype=np.float64)
+        q = np.array(bpoly[(k + 1) % nb], dtype=np.float64)
+        seg = float(np.hypot(*(q - p)))
+        m = max(1, int(np.ceil(seg / 0.75)))
+        for i in range(m):
+            bpts.append(p + (q - p) * (i / m))
+    pts = np.vstack([gpts, np.array(bpts)])
+    _, idx = np.unique(np.round(pts, 4), axis=0, return_index=True)
+    pts = pts[np.sort(idx)]
+    simp = Delaunay(pts).simplices.copy()
+    p0, p1, p2 = pts[simp[:, 0]], pts[simp[:, 1]], pts[simp[:, 2]]
+    area2 = ((p1[:, 0] - p0[:, 0]) * (p2[:, 1] - p0[:, 1])
+             - (p1[:, 1] - p0[:, 1]) * (p2[:, 0] - p0[:, 0]))
+    flip = area2 < 0
+    simp[flip] = simp[flip][:, [0, 2, 1]]
+    cent = pts[simp].mean(axis=1)
+    keep = (_rect_sdf_points(cent, x0, x1, y0, y1, CORNER_R) >= -0.05) & (np.abs(area2) > 1e-9)
+    simp = simp[keep]
+    s_tex = _sample_tex01(tex01, pts[:, 0], pts[:, 1])
+    s_min, s_max = float(s_tex.min()), float(s_tex.max())
+    z_top = (s_tex - s_max) / max(s_max - s_min, 1e-9) * PLATE_RELIEF  # пики z=0, впадины z=-1.0
+    z_bot = np.full(len(pts), -DETAIL_PLATE_T)
+    npts = len(pts)
+    verts = np.vstack([np.column_stack([pts, z_top]), np.column_stack([pts, z_bot])])
+    faces = [tuple(t) for t in simp]
+    faces += [(a + npts, c + npts, b + npts) for a, b, c in simp]
+    edge_count, edge_dir = {}, {}
+    for a, b, c in simp:
+        for p, q in ((a, b), (b, c), (c, a)):
+            key = (min(p, q), max(p, q))
+            edge_count[key] = edge_count.get(key, 0) + 1
+            edge_dir[key] = (p, q)
+    for key, cnt in edge_count.items():
+        if cnt != 1:
+            continue
+        p, q = edge_dir[key]
+        faces.append((p, p + npts, q + npts))
+        faces.append((p, q + npts, q))
+    tm = trimesh.Trimesh(vertices=verts, faces=np.array(faces), process=False)
+    if tm.volume < 0:
+        tm.invert()
+    return tm
+
+
+def _frame_profile_sz():
+    """Поперечный профиль рамки (s внутрь от внешнего края, z вверх от z=0):
+    четверть R2.5 -> плоский гребень z=2.5 (1.0 мм) -> волна R2.5/R2.5 по 60°
+    (выпуклая, затем вогнутая) -> подножие z=0. Касательная непрерывность везде."""
+    R = FRAME_HGT
+    prof = []
+    for k in range(10):  # внешняя кромка: четверть-окружность, центр (2.5, 0)
+        phi = np.radians(90.0 * k / 9.0)
+        prof.append((R - R * float(np.cos(phi)), R * float(np.sin(phi))))
+    s_crest = R + FRAME_CREST
+    prof.append((s_crest, R))  # конец плоского гребня
+    th = np.radians(WAVE_ANG)
+    s_inf = s_crest + WAVE_R * float(np.sin(th))
+    z_inf = R - WAVE_R * float(np.cos(th))
+    for k in range(1, 7):  # выпуклая дуга: центр (s_crest, 0), точка (s_crest+R sin a, R cos a)
+        a = th * k / 6.0
+        prof.append((s_crest + WAVE_R * float(np.sin(a)), WAVE_R * float(np.cos(a))))
+    s_foot = s_inf + float(np.sqrt(max(WAVE_R ** 2 - (R - z_inf) ** 2, 0.0)))
+    psi_inf = np.degrees(np.arctan2(z_inf - R, s_inf - s_foot))  # угол точки перегиба от центра вогнутой дуги
+    for k in range(1, 7):  # вогнутая дуга: центр (s_foot, R), угол psi_inf -> -90
+        psi = np.radians(psi_inf + (-90.0 - psi_inf) * k / 6.0)
+        prof.append((s_foot + WAVE_R * float(np.cos(psi)), R + WAVE_R * float(np.sin(psi))))
+    return prof
+
+
+def _frame_ring_pts(s_off):
+    """Кольцо рамки на смещении s_off от внешнего контура: открытая ломаная от левого
+    конца верхней полосы (x0, y1-s_off) по трём сторонам к (x0, y0+s_off). Сегментная
+    параметризация (как в v15): прямые/дуги с фиксированным числом точек. Дуга угла:
+    при s_off<=4.5 концентричная R5-s_off; дальше R0.5 с центром, уходящим по биссектрисе."""
+    cx, cy = LID_W / 2.0, LID_H / 2.0
+    x0, x1 = cx - FRAME_W / 2.0, cx + FRAME_W / 2.0
+    y0, y1 = cy - FRAME_H / 2.0, cy + FRAME_H / 2.0
+    R = CORNER_R
+    if s_off <= R - 0.5:
+        r = R - s_off
+        oc_t = (x1 - R, y1 - R)
+        oc_b = (x1 - R, y0 + R)
+    else:
+        r = 0.5
+        oc_t = (x1 - s_off - r, y1 - s_off - r)
+        oc_b = (x1 - s_off - r, y0 + s_off + r)
+    yt, yb, xr = y1 - s_off, y0 + s_off, x1 - s_off
+    pts = []
+
+    def _seg(p, q, n):
+        for i in range(n):
+            pts.append((p[0] + (q[0] - p[0]) * i / n, p[1] + (q[1] - p[1]) * i / n))
+
+    def _arc(oc, a1, a2, n):
+        for i in range(n):
+            a = np.radians(a1 + (a2 - a1) * i / n)
+            pts.append((oc[0] + r * float(np.cos(a)), oc[1] + r * float(np.sin(a))))
+
+    _seg((x0, yt), (oc_t[0], yt), 90)
+    _arc(oc_t, 90.0, 0.0, 18)
+    _seg((xr, oc_t[1]), (xr, oc_b[1]), 120)
+    _arc(oc_b, 0.0, -90.0, 18)
+    _seg((oc_b[0], yb), (x0, yb), 90)
+    pts.append((x0, yb))
+    return np.array(pts, dtype=np.float64)
+
+
+def build_frame_manifold(dz=0.0):
+    """Деталь 2: рамка-«волна» лофтом по контуру (верх — профиль волны, низ плоский z=dz).
+    Полосы справа/сверху/снизу; верхняя и нижняя идут до левого края (x=x0)."""
+    prof = _frame_profile_sz()
+    nst = len(prof)
+    rings = [_frame_ring_pts(s) for s, _ in prof]
+    nring = len(rings[0])
+    verts = []
+    for i, (s, z) in enumerate(prof):
+        for (x, y) in rings[i]:
+            verts.append((x, y, z + dz))
+    faces = []
+    for i in range(nst - 1):
+        for k in range(nring - 1):
+            a = i * nring + k
+            b = a + 1
+            c = (i + 1) * nring + k + 1
+            d = (i + 1) * nring + k
+            faces.append((a, c, b))
+            faces.append((a, d, c))
+    # Низ: плоский z=dz — полоса квадов между внешним кольцом (станция 0) и внутренним
+    # (последняя станция), та же параметризация колец (watertight по построению).
+    last = (nst - 1) * nring
+    for k in range(nring - 1):
+        a, b = k, k + 1
+        c, d = last + k + 1, last + k
+        faces.append((a, b, c))
+        faces.append((a, c, d))
+    # Торцы у левых концов верхней/нижней полос (плоскость x=x0, профиль в (y,z)).
+    for kk in (0, nring - 1):
+        cap = [i * nring + kk for i in range(nst)]
+        poly2d = [(verts[g][1], verts[g][2]) for g in cap]
+        for a, b, c in _earclip_poly(poly2d):
+            faces.append((cap[a], cap[c], cap[b]))
+    tm = trimesh.Trimesh(vertices=np.array(verts, dtype=np.float64),
+                         faces=np.array(faces, dtype=np.int64), process=False)
+    if tm.volume < 0:
+        tm.invert()
+    return Manifold(Mesh(vert_properties=tm.vertices.astype(np.float32),
+                         tri_verts=tm.faces.astype(np.uint32)))
+
+
+def _manifold_to_tm(man):
+    mesh = man.to_mesh()
+    return trimesh.Trimesh(vertices=np.asarray(mesh.vert_properties)[:, :3],
+                           faces=np.asarray(mesh.tri_verts), process=False)
+
+
+def build_combined_solid(tex01, frame_dz=0.0):
+    """Деталь 3: union пластины и рамки (рамка на лицевой стороне по периметру)."""
+    plate_tm = build_plate_solid(tex01)
+    plate = Manifold(Mesh(vert_properties=plate_tm.vertices.astype(np.float32),
+                          tri_verts=plate_tm.faces.astype(np.uint32)))
+    frame = build_frame_manifold(dz=frame_dz)
+    return _manifold_to_tm(plate + frame)
+
+
 def build_solid(root, flange=False):
     """Плоский вариант: CSG-тело + плита фактуры. Flange: гнутый лист (CSG) + плита фактуры."""
     nx = int(round(LID_W / GRID_STEP)) + 1
@@ -872,6 +1143,21 @@ def main():
         check = trimesh.load(stl_path, process=True)
         ext = check.extents
         label = "flange (тонкий лист, отгиб вперёд)" if flange else "плоская"
+        print(f"[{label}] STL: bbox {ext[0]:.2f} x {ext[1]:.2f} x {ext[2]:.2f} мм, "
+              f"watertight={check.is_watertight}, объём={check.volume:.1f} мм^3, "
+              f"треугольников={len(check.faces)}, "
+              f"размер файла={os.path.getsize(stl_path)} байт")
+        print(f"wrote {stl_path}")
+
+    # Новая конструкция (v17): деталь 1 — пластина, деталь 2 — рамка, деталь 3 — объединённая.
+    for label, mesh, fname in (
+            ("пластина (деталь 1)", build_plate_solid(tex01), "wall_cover_plate.stl"),
+            ("рамка-волна (деталь 2)", _manifold_to_tm(build_frame_manifold()), "wall_cover_frame.stl"),
+            ("объединённая (деталь 3)", build_combined_solid(tex01), "wall_cover_combined.stl")):
+        stl_path = os.path.join(stl_dir, fname)
+        mesh.export(stl_path, file_type="stl")
+        check = trimesh.load(stl_path, process=True)
+        ext = check.extents
         print(f"[{label}] STL: bbox {ext[0]:.2f} x {ext[1]:.2f} x {ext[2]:.2f} мм, "
               f"watertight={check.is_watertight}, объём={check.volume:.1f} мм^3, "
               f"треугольников={len(check.faces)}, "
